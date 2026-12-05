@@ -20,10 +20,10 @@ import { NotFoundPage } from './pages/NotFoundPage';
 export default function App() {
   return (
     <ThemeProvider>
-      <SettingsProvider>
-        <AuthProvider>
+      <AuthProvider>
+        <SettingsProvider>
           <MissionProvider>
-          <BrowserRouter>
+            <BrowserRouter>
             <Routes>
               {/* Public Login Route */}
               <Route path="/login" element={<LoginPage />} />
@@ -47,10 +47,10 @@ export default function App() {
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
             </Routes>
-          </BrowserRouter>
-        </MissionProvider>
+            </BrowserRouter>
+          </MissionProvider>
+        </SettingsProvider>
       </AuthProvider>
-    </SettingsProvider>
-  </ThemeProvider>
+    </ThemeProvider>
   );
 }

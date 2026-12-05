@@ -31,10 +31,16 @@ router = APIRouter(prefix="/ai", tags=["AI Intelligence"])
     description="Reports connectivity to local Ollama server and availability of the configured vision model.",
 )
 async def api_get_ai_status(
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> OllamaStatusResponse:
     """Verify local Ollama vision service health."""
-    return await check_ollama_status()
+    from app.services.settings_service import get_or_create_settings
+    sys_cfg = get_or_create_settings(db)
+    return await check_ollama_status(
+        base_url=sys_cfg.ollama_base_url,
+        model=sys_cfg.ollama_vision_model,
+    )
 
 
 @router.post(

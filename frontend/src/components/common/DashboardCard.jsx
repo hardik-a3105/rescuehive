@@ -23,13 +23,13 @@ export function DashboardCard({
         className
       )}
     >
-      <div className="flex items-start justify-between">
-        <div className="space-y-1">
-          <p className="text-xs font-mono font-medium tracking-wider uppercase text-slate-500 dark:text-slate-400">
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-1 min-w-0">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {title}
           </p>
           {value !== undefined && (
-            <div className="text-2xl font-bold font-mono tracking-tight text-slate-900 dark:text-white">
+            <div className="text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-white">
               {value}
             </div>
           )}

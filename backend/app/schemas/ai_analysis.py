@@ -43,3 +43,4 @@ class OllamaStatusResponse(BaseModel):
     model_ready: bool
     base_url: str
     message: str
+    installed_models: List[str] = Field(default_factory=list)

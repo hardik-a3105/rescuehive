@@ -63,12 +63,12 @@ TYPE_NORMALIZATION_MAP = {
 }
 
 
-def _get_candidate_ollama_urls() -> List[str]:
+def _get_candidate_ollama_urls(base_url_override: Optional[str] = None) -> List[str]:
     """
     Return candidate URLs to reach Ollama runtime.
     Accommodates native host execution and Docker containers (host.docker.internal).
     """
-    configured = settings.OLLAMA_BASE_URL.rstrip("/")
+    configured = (base_url_override or settings.OLLAMA_BASE_URL).rstrip("/")
     candidates = [configured]
     if "localhost" in configured or "127.0.0.1" in configured:
         candidates.append("http://host.docker.internal:11434")
@@ -77,26 +77,30 @@ def _get_candidate_ollama_urls() -> List[str]:
     return list(dict.fromkeys(candidates))
 
 
-async def check_ollama_status() -> OllamaStatusResponse:
+async def check_ollama_status(
+    base_url: Optional[str] = None,
+    model: Optional[str] = None,
+) -> OllamaStatusResponse:
     """
     Verify whether the local Ollama server is reachable and whether
     the required vision model is installed.
     """
-    candidate_urls = _get_candidate_ollama_urls()
+    target_model = (model or settings.OLLAMA_VISION_MODEL).strip()
+    configured_url = (base_url or settings.OLLAMA_BASE_URL).rstrip("/")
+    candidate_urls = _get_candidate_ollama_urls(configured_url)
     last_error = ""
 
-    for base_url in candidate_urls:
+    for candidate_url in candidate_urls:
         try:
             async with httpx.AsyncClient(timeout=4.0) as client:
-                resp = await client.get(f"{base_url}/api/tags")
+                resp = await client.get(f"{candidate_url}/api/tags")
                 if resp.status_code == 200:
                     data = resp.json()
-                    models = [m.get("name", "") for m in data.get("models", [])]
-                    target_model = settings.OLLAMA_VISION_MODEL
-                    
-                    # Model tag matching (e.g., 'gemma3:4b' or 'gemma3:4b-latest')
+                    models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+
+                    # Model tag matching (e.g., 'gemma3:4b' or exact tag)
                     is_ready = any(
-                        target_model in m or m.startswith(target_model.split(":")[0])
+                        target_model == m or target_model in m or m.startswith(target_model.split(":")[0])
                         for m in models
                     )
 
@@ -105,33 +109,36 @@ async def check_ollama_status() -> OllamaStatusResponse:
                             available=True,
                             model=target_model,
                             model_ready=True,
-                            base_url=base_url,
-                            message=f"Local Ollama online and '{target_model}' is ready for vision analysis.",
+                            base_url=candidate_url,
+                            message=f"Ollama online and '{target_model}' is ready.",
+                            installed_models=models,
                         )
                     else:
                         return OllamaStatusResponse(
                             available=True,
                             model=target_model,
                             model_ready=False,
-                            base_url=base_url,
+                            base_url=candidate_url,
                             message=(
-                                f"Ollama is running at {base_url}, but model '{target_model}' "
-                                f"is not pulled. Run: ollama pull {target_model}"
+                                f"Ollama is running at {candidate_url}, but model '{target_model}' "
+                                f"is not installed. Run: ollama pull {target_model}"
                             ),
+                            installed_models=models,
                         )
         except Exception as exc:
             last_error = str(exc)
-            logger.debug("Failed checking Ollama at %s: %s", base_url, exc)
+            logger.debug("Failed checking Ollama at %s: %s", candidate_url, exc)
 
     return OllamaStatusResponse(
         available=False,
-        model=settings.OLLAMA_VISION_MODEL,
+        model=target_model,
         model_ready=False,
-        base_url=settings.OLLAMA_BASE_URL,
+        base_url=configured_url,
         message=(
-            f"Ollama server is unreachable at {settings.OLLAMA_BASE_URL}. "
-            f"Ensure Ollama is started locally (`ollama serve`). Error: {last_error}"
+            f"Ollama server is unreachable at {configured_url}. "
+            f"Ensure Ollama is running (`ollama serve`). Error: {last_error}"
         ),
+        installed_models=[],
     )
 
 
@@ -236,12 +243,20 @@ def _build_analysis_prompt() -> str:
     )
 
 
-async def call_ollama_vision(image_bytes: bytes) -> VisionModelResult:
+async def call_ollama_vision(
+    image_bytes: bytes,
+    base_url: Optional[str] = None,
+    model: Optional[str] = None,
+    timeout_sec: Optional[int] = None,
+) -> VisionModelResult:
     """
     Send the base64-encoded image to local Ollama vision endpoint and parse
     the structured JSON response into a VisionModelResult.
     """
-    status_info = await check_ollama_status()
+    target_model = (model or settings.OLLAMA_VISION_MODEL).strip()
+    effective_timeout = float(timeout_sec or settings.AI_ANALYSIS_TIMEOUT_SECONDS)
+
+    status_info = await check_ollama_status(base_url=base_url, model=target_model)
     if not status_info.available:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -255,20 +270,19 @@ async def call_ollama_vision(image_bytes: bytes) -> VisionModelResult:
 
     b64_image = base64.b64encode(image_bytes).decode("utf-8")
     payload = {
-        "model": settings.OLLAMA_VISION_MODEL,
+        "model": target_model,
         "prompt": _build_analysis_prompt(),
         "images": [b64_image],
         "stream": False,
         "format": "json",
         "options": {
-            "temperature": 0.1,  # Low temperature for deterministic analysis
+            "temperature": 0.1,
         },
     }
 
     raw_response_text = ""
     try:
-        timeout = float(settings.AI_ANALYSIS_TIMEOUT_SECONDS)
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(timeout=effective_timeout) as client:
             resp = await client.post(
                 f"{status_info.base_url}/api/generate",
                 json=payload,
@@ -283,7 +297,7 @@ async def call_ollama_vision(image_bytes: bytes) -> VisionModelResult:
     except httpx.TimeoutException:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=f"Ollama vision analysis timed out after {settings.AI_ANALYSIS_TIMEOUT_SECONDS}s.",
+            detail=f"Ollama vision analysis timed out after {int(effective_timeout)}s.",
         )
     except httpx.RequestError as exc:
         raise HTTPException(
@@ -345,32 +359,44 @@ async def analyze_and_persist_image(
                 detail=f"Mission {mission_id} does not exist.",
             )
 
+    from app.services.settings_service import get_or_create_settings
+    sys_cfg = get_or_create_settings(db)
+    effective_model = sys_cfg.ollama_vision_model or settings.OLLAMA_VISION_MODEL
+    min_confidence = float(sys_cfg.ai_min_confidence or 0.0)
+
     # Save to disk
     fs_path, web_url = save_image_to_disk(content, ext)
 
-    # Inference via Ollama
-    result = await call_ollama_vision(content)
+    # Inference via Ollama using runtime configured model/endpoint/timeout
+    result = await call_ollama_vision(
+        content,
+        base_url=sys_cfg.ollama_base_url,
+        model=effective_model,
+        timeout_sec=sys_cfg.ai_analysis_timeout_sec,
+    )
 
-    # Persist findings into PostgreSQL
+    # Persist findings meeting confidence threshold into PostgreSQL
     created_detections: List[Detection] = []
     for finding in result.findings:
+        conf_val = finding.estimated_confidence if finding.estimated_confidence is not None else 0.85
+        if conf_val < min_confidence:
+            continue
+
         raw_type = finding.type.strip().upper().replace(" ", "_")
         mapped_type = TYPE_NORMALIZATION_MAP.get(raw_type)
 
         if not mapped_type:
-            # Check if raw_type matches any DetectionType value directly
             try:
                 mapped_type = DetectionType(raw_type)
             except ValueError:
-                # Default to DEBRIS or skip unsupported
                 logger.info("Unrecognized finding type '%s', categorized as DEBRIS", raw_type)
                 mapped_type = DetectionType.DEBRIS
 
         det = Detection(
             mission_id=mission_id,
-            robot_id=None,  # No synthetic robot telemetry for uploaded images
+            robot_id=None,
             detection_type=mapped_type,
-            confidence=finding.estimated_confidence if finding.estimated_confidence is not None else 0.85,
+            confidence=conf_val,
             x=None,
             y=None,
             z=None,
@@ -380,7 +406,7 @@ async def analyze_and_persist_image(
             evidence=finding.evidence,
             location_description=finding.location_description,
             analysis_source="OLLAMA_VISION_LLM",
-            model_name=settings.OLLAMA_VISION_MODEL,
+            model_name=effective_model,
             review_priority=finding.review_priority or "MEDIUM",
             user_id=current_user.id if current_user else None,
         )
@@ -394,7 +420,7 @@ async def analyze_and_persist_image(
 
     return AIAnalysisResponse(
         scene_summary=result.scene_summary,
-        model_name=settings.OLLAMA_VISION_MODEL,
+        model_name=effective_model,
         analysis_source="OLLAMA_VISION_LLM",
         image_path=fs_path,
         image_url=web_url,

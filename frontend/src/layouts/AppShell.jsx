@@ -18,17 +18,17 @@ export function AppShell() {
       <div className="flex-1 flex overflow-hidden relative min-h-0">
         <Sidebar isOpen={mobileSidebarOpen} onClose={() => setMobileSidebarOpen(false)} />
 
-        <main className="flex-1 h-full overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8 bg-grid-pattern relative">
+        <main className="flex-1 h-full overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8 relative">
           <Outlet />
         </main>
       </div>
 
-      {/* Interactive Simulation Action Toast Stack */}
+      {/* Action Notifications */}
       <div className="fixed bottom-4 right-4 z-50 space-y-2 max-w-sm pointer-events-none">
         {notifications.map((n) => (
           <div
             key={n.id}
-            className="pointer-events-auto flex items-center justify-between gap-3 p-3 rounded-xl border border-cyan-500/40 bg-slate-950/95 text-slate-100 shadow-2xl font-mono text-xs backdrop-blur-md animate-fade-in"
+            className="pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-lg text-xs font-sans"
           >
             <div className="flex items-center gap-2">
               {n.type === 'success' ? (

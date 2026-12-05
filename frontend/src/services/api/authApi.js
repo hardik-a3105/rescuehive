@@ -18,3 +18,11 @@ export async function registerUser({ name, email, password, role = 'FIELD_OPERAT
 export async function getCurrentUser() {
   return api.get('/auth/me');
 }
+
+export async function updateCurrentUser({ name }) {
+  return api.patch('/auth/me', { name });
+}
+
+export async function changeUserPassword({ current_password, new_password }) {
+  return api.post('/auth/change-password', { current_password, new_password });
+}

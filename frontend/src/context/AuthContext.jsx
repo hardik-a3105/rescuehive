@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { loginUser as apiLogin, registerUser as apiRegister, getCurrentUser } from '../services/api/authApi.js';
+import {
+  loginUser as apiLogin,
+  registerUser as apiRegister,
+  getCurrentUser,
+  updateCurrentUser,
+  changeUserPassword,
+} from '../services/api/authApi.js';
 import { getStoredToken, clearStoredToken } from '../services/api/client.js';
 
 const AuthContext = createContext();
@@ -63,6 +69,21 @@ export function AuthProvider({ children }) {
     return userData;
   }, []);
 
+  // ─── Update Profile ────────────────────────────────────────────────
+  const updateProfile = useCallback(async ({ name }) => {
+    const updatedUser = await updateCurrentUser({ name });
+    setUser(updatedUser);
+    return updatedUser;
+  }, []);
+
+  // ─── Change Password ───────────────────────────────────────────────
+  const changePassword = useCallback(async ({ currentPassword, newPassword }) => {
+    return changeUserPassword({
+      current_password: currentPassword,
+      new_password: newPassword,
+    });
+  }, []);
+
   // ─── Logout ────────────────────────────────────────────────────────
   const logout = useCallback(() => {
     clearStoredToken();
@@ -92,6 +113,8 @@ export function AuthProvider({ children }) {
         isAuthenticated: !!user,
         login,
         register,
+        updateProfile,
+        changePassword,
         logout,
         hasRole,
         isAdmin,

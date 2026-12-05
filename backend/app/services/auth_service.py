@@ -64,3 +64,33 @@ def get_user_by_id(db: Session, user_id) -> User:
             detail="User not found",
         )
     return user
+
+
+def update_user_profile(db: Session, user: User, name: str) -> User:
+    """Update authenticated user's display name."""
+    cleaned = name.strip()
+    if len(cleaned) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Operator name must be at least 2 characters",
+        )
+    user.name = cleaned
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def change_user_password(db: Session, user: User, current_password: str, new_password: str) -> None:
+    """Verify current password and update password hash for authenticated user."""
+    if not verify_password(current_password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
+    if current_password == new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from current password",
+        )
+    user.password_hash = hash_password(new_password)
+    db.commit()

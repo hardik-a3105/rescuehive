@@ -9,11 +9,11 @@ export function StatusBadge({ status, className, showDot = true }) {
   const config = {
     ACTIVE: {
       bg: 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
-      dot: 'bg-emerald-500 animate-pulse',
+      dot: 'bg-emerald-500',
     },
     EXPLORING: {
       bg: 'bg-cyan-500/15 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 border-cyan-500/30',
-      dot: 'bg-cyan-500 animate-pulse',
+      dot: 'bg-cyan-500',
     },
     RETURNING: {
       bg: 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 border-amber-500/30',
@@ -33,7 +33,7 @@ export function StatusBadge({ status, className, showDot = true }) {
     },
     PENDING: {
       bg: 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 border-amber-500/30',
-      dot: 'bg-amber-500 animate-ping',
+      dot: 'bg-amber-500',
     },
     DISMISSED: {
       bg: 'bg-slate-500/15 dark:bg-slate-500/20 text-slate-500 dark:text-slate-400 border-slate-500/30',
@@ -41,7 +41,7 @@ export function StatusBadge({ status, className, showDot = true }) {
     },
     CRITICAL: {
       bg: 'bg-rose-500/15 dark:bg-rose-500/25 text-rose-700 dark:text-rose-400 border-rose-500/40',
-      dot: 'bg-rose-500 animate-ping',
+      dot: 'bg-rose-500',
     },
     HIGH: {
       bg: 'bg-rose-500/15 dark:bg-rose-500/20 text-rose-700 dark:text-rose-400 border-rose-500/30',
@@ -73,7 +73,7 @@ export function StatusBadge({ status, className, showDot = true }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border uppercase tracking-wider',
+        'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border uppercase tracking-wide',
         style.bg,
         className
       )}

@@ -93,3 +93,50 @@ def test_mission_unauthorized(client):
     """Accessing missions without token should fail with 401."""
     response = client.get("/api/v1/missions")
     assert response.status_code == 401
+
+
+def test_mission_duration_percentage_and_delete(client):
+    """Test target_area, pause/resume duration tracking, assigned robots, and clean deletion."""
+    headers = _get_auth_headers(client)
+
+    resp = client.post("/api/v1/missions", json={
+        "name": "Telemetry Sortie",
+        "description": "Verify real percentage & duration",
+        "target_area": 200.0,
+    }, headers=headers)
+    assert resp.status_code == 201
+    mission = resp.json()
+    mission_id = mission["id"]
+    assert mission["target_area"] == 200.0
+    assert mission["explored_area_percent"] == 0.0
+    assert mission["duration"] == 0.0
+
+    # Assign a robot and update explored area
+    robot_resp = client.post("/api/v1/robots", json={
+        "robot_id": "MSN-BOT-01",
+        "name": "Mission Bot 1",
+        "status": "IDLE",
+        "connection_status": "CONNECTED",
+        "mission_id": mission_id,
+    }, headers=headers)
+    assert robot_resp.status_code == 201
+
+    upd_resp = client.put(f"/api/v1/missions/{mission_id}", json={"explored_area": 50.0}, headers=headers)
+    assert upd_resp.status_code == 200
+    assert upd_resp.json()["explored_area_percent"] == 25.0
+    assert len(upd_resp.json()["assigned_robots"]) == 1
+
+    # Start -> Pause -> Resume -> Stop
+    assert client.post(f"/api/v1/missions/{mission_id}/start", headers=headers).status_code == 200
+    pause_resp = client.post(f"/api/v1/missions/{mission_id}/pause", headers=headers)
+    assert pause_resp.status_code == 200
+    assert pause_resp.json()["status"] == "PAUSED"
+    assert client.post(f"/api/v1/missions/{mission_id}/resume", headers=headers).status_code == 200
+    stop_resp = client.post(f"/api/v1/missions/{mission_id}/stop", headers=headers)
+    assert stop_resp.status_code == 200
+    assert stop_resp.json()["status"] == "COMPLETED"
+
+    # Delete should cleanly detach robots and delete mission events
+    del_resp = client.delete(f"/api/v1/missions/{mission_id}", headers=headers)
+    assert del_resp.status_code == 204
+    assert client.get(f"/api/v1/missions/{mission_id}", headers=headers).status_code == 404

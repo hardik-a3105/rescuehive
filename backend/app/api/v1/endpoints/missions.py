@@ -8,6 +8,7 @@ from app.schemas.mission import MissionCreate, MissionUpdate, MissionResponse, M
 from app.services.mission_service import (
     get_missions, get_mission_by_id, create_mission, update_mission,
     delete_mission, start_mission, pause_mission, resume_mission, stop_mission,
+    serialize_mission,
 )
 from app.core.security import get_current_user
 from app.models.domain import User
@@ -34,7 +35,13 @@ def api_create_mission(
     current_user: User = Depends(get_current_user),
 ):
     """Create a new mission in PLANNED status."""
-    return create_mission(db, name=data.name, description=data.description, created_by=current_user.id)
+    return create_mission(
+        db,
+        name=data.name,
+        description=data.description,
+        created_by=current_user.id,
+        target_area=data.target_area,
+    )
 
 
 @router.get("/{mission_id}", response_model=MissionResponse, summary="Get mission details")
@@ -44,7 +51,7 @@ def api_get_mission(
     current_user: User = Depends(get_current_user),
 ):
     """Retrieve details of a specific mission."""
-    return get_mission_by_id(db, mission_id)
+    return serialize_mission(get_mission_by_id(db, mission_id))
 
 
 @router.put("/{mission_id}", response_model=MissionResponse, summary="Update a mission")
@@ -54,13 +61,14 @@ def api_update_mission(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Update mission fields (name, description, status, explored_area)."""
+    """Update mission fields (name, description, status, explored_area, target_area)."""
     return update_mission(
         db, mission_id,
         name=data.name,
         description=data.description,
         status=data.status,
         explored_area=data.explored_area,
+        target_area=data.target_area,
     )
 
 

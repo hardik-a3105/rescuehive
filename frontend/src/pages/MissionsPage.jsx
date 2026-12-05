@@ -1,17 +1,16 @@
 import React, { useState } from 'react';
-import { 
-  Compass, 
-  Play, 
-  Pause, 
-  Square, 
-  Plus, 
-  RefreshCw, 
-  Loader2, 
-  CheckCircle2, 
-  Circle, 
-  ShieldAlert,
-  AlertTriangle,
-  Lock
+import {
+  Compass,
+  Play,
+  Pause,
+  Square,
+  Plus,
+  RefreshCw,
+  Loader2,
+  CheckCircle2,
+  Circle,
+  Lock,
+  Trash2,
 } from 'lucide-react';
 import { useMission } from '../context/MissionContext';
 import { useAuth } from '../context/AuthContext';
@@ -26,28 +25,32 @@ import { EmptyState } from '../components/common/EmptyState';
 import { Button } from '../components/ui/Button';
 
 export function MissionsPage() {
-  const { 
-    missions, 
-    activeMissionId, 
-    setActiveMissionId, 
-    updateMissionStatus, 
+  const {
+    missions,
+    activeMissionId,
+    updateMissionStatus,
+    deleteMission,
     createMission,
     fetchMissions,
     loading,
     actionLoading,
-    errors 
+    errors,
   } = useMission();
 
   const { isCommander } = useAuth();
   const { formatArea } = useSettings();
 
+  const [selectedMissionId, setSelectedMissionId] = useState(null);
   const [showStopDialog, setShowStopDialog] = useState(false);
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newMissionName, setNewMissionName] = useState('');
   const [newMissionDesc, setNewMissionDesc] = useState('');
+  const [newMissionTargetArea, setNewMissionTargetArea] = useState('100');
   const [createError, setCreateError] = useState(null);
 
   const selectedMission =
+    missions.find((m) => m.id === selectedMissionId) ||
     missions.find((m) => m.id === activeMissionId) ||
     missions[0] ||
     null;
@@ -55,35 +58,41 @@ export function MissionsPage() {
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
     setCreateError(null);
+    const parsedTarget = parseFloat(newMissionTargetArea);
+    if (Number.isNaN(parsedTarget) || parsedTarget <= 0) {
+      setCreateError('Target area must be a positive number.');
+      return;
+    }
     try {
-      await createMission({
+      const created = await createMission({
         name: newMissionName.trim(),
         description: newMissionDesc.trim(),
+        target_area: parsedTarget,
       });
+      if (created?.id) setSelectedMissionId(created.id);
       setShowCreateModal(false);
       setNewMissionName('');
       setNewMissionDesc('');
+      setNewMissionTargetArea('100');
     } catch (err) {
       setCreateError(err.message || 'Failed to create mission.');
     }
   };
 
-  // Loading state
   if (loading.missions && missions.length === 0) {
     return (
       <div className="max-w-7xl mx-auto py-12">
-        <LoadingState message="Querying active missions from PostgreSQL..." />
+        <LoadingState message="Loading missions..." />
       </div>
     );
   }
 
-  // Error state
   if (errors.missions && missions.length === 0) {
     return (
       <div className="max-w-3xl mx-auto py-12">
         <ErrorState
-          title="Mission Operations Unreachable"
-          message={errors.missions.message || 'Unable to connect to FastAPI mission services.'}
+          title="Unable to load missions"
+          message={errors.missions.message || 'Could not retrieve missions.'}
           status={errors.missions.status}
           onRetry={fetchMissions}
         />
@@ -94,13 +103,8 @@ export function MissionsPage() {
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
       <PageHeader
-        title="Mission Operations & Log"
-        subtitle="Manage active search & rescue sorties and review completed historical deployments (FastAPI)"
-        badge={
-          <span className="px-2.5 py-1 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 font-mono text-xs border border-cyan-500/30 font-semibold">
-            {missions.length} MISSIONS LOGGED
-          </span>
-        }
+        title="Missions"
+        subtitle="Create, start, pause, and review rescue missions"
         action={
           <div className="flex items-center gap-2">
             <Button
@@ -108,10 +112,10 @@ export function MissionsPage() {
               size="sm"
               onClick={fetchMissions}
               disabled={loading.missions}
-              className="gap-1.5 font-mono text-xs"
+              className="gap-1.5 text-xs"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading.missions ? 'animate-spin' : ''}`} />
-              Sync
+              Refresh
             </Button>
 
             {isCommander && (
@@ -119,10 +123,10 @@ export function MissionsPage() {
                 variant="default"
                 size="sm"
                 onClick={() => setShowCreateModal(true)}
-                className="gap-1.5 font-mono text-xs"
+                className="gap-1.5 text-xs"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Create Mission
+                New Mission
               </Button>
             )}
           </div>
@@ -132,112 +136,97 @@ export function MissionsPage() {
       {missions.length === 0 ? (
         <EmptyState
           icon={Compass}
-          title="No Missions Initialized"
-          description="There are currently no missions recorded in the database. Create a mission to deploy robotic sorties."
-          actionText={isCommander ? "Create New Mission" : null}
+          title="No Missions Found"
+          description="Create a mission to coordinate robots and track exploration progress."
+          actionText={isCommander ? 'Create Mission' : null}
           onAction={isCommander ? () => setShowCreateModal(true) : null}
         />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Mission List Column */}
-          <div className="lg:col-span-1 space-y-3">
-            <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Select Operation
-            </h3>
+          {/* Mission List */}
+          <div className="lg:col-span-1 space-y-2.5">
+            {missions.map((mission) => {
+              const isSelected = selectedMission?.id === mission.id;
+              return (
+                <div
+                  key={mission.id}
+                  onClick={() => setSelectedMissionId(mission.id)}
+                  className={`p-4 rounded-xl border text-xs cursor-pointer transition-all ${
+                    isSelected
+                      ? 'border-cyan-500 bg-cyan-500/5 dark:bg-cyan-500/10 shadow-sm'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800/80 mb-2">
+                    <h4 className="font-semibold text-sm text-slate-900 dark:text-white truncate">
+                      {mission.name}
+                    </h4>
+                    <StatusBadge status={mission.status} />
+                  </div>
 
-            <div className="space-y-2.5">
-              {missions.map((mission) => {
-                const isSelected = selectedMission?.id === mission.id;
-                return (
-                  <div
-                    key={mission.id}
-                    onClick={() => setActiveMissionId(mission.id)}
-                    className={`p-4 rounded-xl border text-xs font-mono cursor-pointer transition-all duration-200 ${
-                      isSelected
-                        ? 'border-cyan-500 bg-cyan-500/5 dark:bg-cyan-500/10 shadow-md ring-1 ring-cyan-500/30'
-                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800/80 mb-2">
-                      <div className="truncate mr-2">
-                        <span className="text-[10px] text-cyan-600 dark:text-cyan-400 font-bold block">
-                          {mission.code}
-                        </span>
-                        <h4 className="font-bold text-sm text-slate-900 dark:text-white truncate">
-                          {mission.name}
-                        </h4>
-                      </div>
-                      <StatusBadge status={mission.status} />
+                  <div className="space-y-1 text-slate-500 dark:text-slate-400">
+                    <div className="flex items-center justify-between">
+                      <span>Robots</span>
+                      <span className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[150px]">
+                        {mission.assignedRobotsText || 'None assigned'}
+                      </span>
                     </div>
-
-                    <div className="space-y-1.5 text-slate-600 dark:text-slate-400 text-[11px]">
-                      <div className="flex items-center justify-between">
-                        <span>Robots Assigned:</span>
-                        <span className="font-medium text-slate-800 dark:text-slate-200">{mission.assignedRobotsText || 'Alpha'}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span>Duration:</span>
-                        <span className="font-medium text-slate-800 dark:text-slate-200">{mission.duration}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span>Surveyed Area:</span>
-                        <span className="font-bold text-cyan-600 dark:text-cyan-400">
-                          {formatArea(mission.exploredAreaSqM)}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span>Objectives:</span>
-                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">{mission.completedObjectivesText}</span>
-                      </div>
+                    <div className="flex items-center justify-between">
+                      <span>Duration</span>
+                      <span className="font-medium text-slate-800 dark:text-slate-200 tabular-nums">
+                        {mission.duration}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span>Explored</span>
+                      <span className="font-semibold text-cyan-600 dark:text-cyan-400 tabular-nums">
+                        {formatArea(mission.exploredAreaSqM)} ({mission.exploredAreaPercent}%)
+                      </span>
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                </div>
+              );
+            })}
           </div>
 
           {/* Mission Details Panel */}
           {selectedMission && (
-            <div className="lg:col-span-2 space-y-5">
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-6 shadow-sm dark:shadow-xl space-y-6">
+            <div className="lg:col-span-2">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-6 shadow-sm space-y-6">
                 {/* Header & Controls */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold text-cyan-500 uppercase">
-                        {selectedMission.code} • {selectedMission.type}
-                      </span>
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                        {selectedMission.name}
+                      </h2>
                       <StatusBadge status={selectedMission.status} />
                     </div>
-                    <h2 className="text-xl font-bold font-mono text-slate-900 dark:text-white mt-1">
-                      {selectedMission.name}
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-sans">
-                      {selectedMission.description || 'No detailed mission directive specified.'}
-                    </p>
+                    {selectedMission.description && (
+                      <p className="text-sm text-slate-500 dark:text-slate-400 mt-1.5">
+                        {selectedMission.description}
+                      </p>
+                    )}
                   </div>
 
-                  {/* Mission Control Action Buttons */}
-                  <div className="flex items-center flex-wrap gap-2">
-                    {/* PLANNED: Can Start */}
+                  <div className="flex items-center flex-wrap gap-2 shrink-0">
                     {selectedMission.status === 'PLANNED' && (
                       <Button
                         variant="default"
                         size="sm"
                         disabled={!isCommander || actionLoading[`mission_${selectedMission.id}_ACTIVE`]}
                         onClick={() => updateMissionStatus(selectedMission.id, 'ACTIVE')}
-                        className="gap-1.5 font-mono text-xs"
+                        className="gap-1.5 text-xs"
                       >
                         {actionLoading[`mission_${selectedMission.id}_ACTIVE`] ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
                           <Play className="w-3.5 h-3.5" />
                         )}
-                        Start Mission
+                        Start
                       </Button>
                     )}
 
-                    {/* ACTIVE: Can Pause and Stop */}
                     {selectedMission.status === 'ACTIVE' && (
                       <>
                         <Button
@@ -245,14 +234,14 @@ export function MissionsPage() {
                           size="sm"
                           disabled={!isCommander || actionLoading[`mission_${selectedMission.id}_PAUSED`]}
                           onClick={() => updateMissionStatus(selectedMission.id, 'PAUSED')}
-                          className="gap-1.5 font-mono text-xs"
+                          className="gap-1.5 text-xs"
                         >
                           {actionLoading[`mission_${selectedMission.id}_PAUSED`] ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
                             <Pause className="w-3.5 h-3.5" />
                           )}
-                          Pause Mission
+                          Pause
                         </Button>
 
                         <Button
@@ -260,15 +249,14 @@ export function MissionsPage() {
                           size="sm"
                           disabled={!isCommander}
                           onClick={() => setShowStopDialog(true)}
-                          className="gap-1.5 font-mono text-xs"
+                          className="gap-1.5 text-xs"
                         >
                           <Square className="w-3.5 h-3.5" />
-                          Stop Mission
+                          Complete
                         </Button>
                       </>
                     )}
 
-                    {/* PAUSED: Can Resume and Stop */}
                     {selectedMission.status === 'PAUSED' && (
                       <>
                         <Button
@@ -276,14 +264,14 @@ export function MissionsPage() {
                           size="sm"
                           disabled={!isCommander || actionLoading[`mission_${selectedMission.id}_RESUMED`]}
                           onClick={() => updateMissionStatus(selectedMission.id, 'RESUMED')}
-                          className="gap-1.5 font-mono text-xs"
+                          className="gap-1.5 text-xs"
                         >
                           {actionLoading[`mission_${selectedMission.id}_RESUMED`] ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
                             <Play className="w-3.5 h-3.5" />
                           )}
-                          Resume Mission
+                          Resume
                         </Button>
 
                         <Button
@@ -291,67 +279,66 @@ export function MissionsPage() {
                           size="sm"
                           disabled={!isCommander}
                           onClick={() => setShowStopDialog(true)}
-                          className="gap-1.5 font-mono text-xs"
+                          className="gap-1.5 text-xs"
                         >
                           <Square className="w-3.5 h-3.5" />
-                          Stop Mission
+                          Complete
                         </Button>
                       </>
                     )}
 
-                    {/* Finalized: COMPLETED or ABORTED */}
-                    {(selectedMission.status === 'COMPLETED' || selectedMission.status === 'ABORTED') && (
-                      <span className="text-[11px] font-mono text-slate-400 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                        Mission Finalized (Controls Locked)
-                      </span>
+                    {isCommander && selectedMission.status !== 'ACTIVE' && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!!actionLoading[`delete_mission_${selectedMission.id}`]}
+                        onClick={() => setShowDeleteDialog(true)}
+                        className="gap-1.5 text-xs text-rose-500 hover:text-rose-400 border-rose-500/30"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </Button>
                     )}
                   </div>
                 </div>
 
-                {/* Role Warning for Field Operators */}
                 {!isCommander && (
-                  <div className="p-3 rounded-xl border border-slate-800 bg-slate-950/60 text-slate-400 font-mono text-xs flex items-center gap-2">
+                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-600 dark:text-slate-400 text-xs flex items-center gap-2">
                     <Lock className="w-4 h-4 text-amber-500 shrink-0" />
-                    <span>Mission launch/stop controls require Incident Commander or Admin authority.</span>
+                    <span>Only Incident Commanders and Admins can start, pause, or delete missions.</span>
                   </div>
                 )}
 
-                {/* Tactical Grid Specs */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs">
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-                    <span className="text-slate-400 text-[10px] uppercase block">Mission Status</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200 mt-1 block">
-                      {selectedMission.status}
-                    </span>
-                  </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-                    <span className="text-slate-400 text-[10px] uppercase block">Duration</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200 mt-1 block">
+                {/* Key Metrics */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-400 block">Duration</span>
+                    <span className="text-base font-semibold text-slate-900 dark:text-white mt-1 block tabular-nums">
                       {selectedMission.duration}
                     </span>
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-                    <span className="text-slate-400 text-[10px] uppercase block">Surveyed Area</span>
-                    <span className="font-bold text-cyan-500 mt-1 block">
-                      {formatArea(selectedMission.exploredAreaSqM)}
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-400 block">Area Explored</span>
+                    <span className="text-base font-semibold text-cyan-600 dark:text-cyan-400 mt-1 block tabular-nums">
+                      {formatArea(selectedMission.exploredAreaSqM)} ({selectedMission.exploredAreaPercent}%)
                     </span>
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-                    <span className="text-slate-400 text-[10px] uppercase block">Robots Assigned</span>
-                    <span className="font-bold text-slate-200 mt-1 block truncate" title={selectedMission.assignedRobotsText}>
-                      {selectedMission.assignedRobotsText || 'Alpha and Bravo'}
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-400 block">Assigned Robots</span>
+                    <span className="text-sm font-semibold text-slate-900 dark:text-white mt-1.5 block truncate" title={selectedMission.assignedRobotsText}>
+                      {selectedMission.assignedRobotsText || 'None assigned'}
                     </span>
                   </div>
                 </div>
 
-                {/* Tactical Objectives Checklist */}
+                {/* Progress Checklist */}
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                      Mission Objectives ({selectedMission.completedObjectivesText})
+                  <div className="flex items-center justify-between text-xs">
+                    <h4 className="font-semibold text-slate-800 dark:text-slate-200">
+                      Mission Milestones
                     </h4>
-                    <span className="text-[11px] font-mono text-cyan-500 font-semibold">
-                      {selectedMission.objectives?.filter((o) => o.completed).length} / {selectedMission.objectives?.length} Completed
+                    <span className="text-cyan-600 dark:text-cyan-400 font-medium">
+                      {selectedMission.completedObjectivesText}
                     </span>
                   </div>
 
@@ -359,29 +346,22 @@ export function MissionsPage() {
                     {selectedMission.objectives?.map((obj, idx) => (
                       <div
                         key={idx}
-                        className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-xs font-sans ${
+                        className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-xs ${
                           obj.completed
                             ? 'border-emerald-500/30 bg-emerald-500/5 text-slate-800 dark:text-slate-200'
                             : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 text-slate-600 dark:text-slate-400'
                         }`}
                       >
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2.5">
                           {obj.completed ? (
                             <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
                           ) : (
                             <Circle className="w-4 h-4 text-slate-400 shrink-0" />
                           )}
                           <span className={obj.completed ? 'font-medium' : ''}>
-                            {idx + 1}. {obj.text}
+                            {obj.text}
                           </span>
                         </div>
-                        <span className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full border ${
-                          obj.completed
-                            ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30 font-semibold'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700'
-                        }`}>
-                          {obj.completed ? 'completed' : 'pending'}
-                        </span>
                       </div>
                     ))}
                   </div>
@@ -392,7 +372,7 @@ export function MissionsPage() {
         </div>
       )}
 
-      {/* Stop Mission Confirm Dialog */}
+      {/* Complete Mission Confirm Dialog */}
       {selectedMission && (
         <ConfirmDialog
           isOpen={showStopDialog}
@@ -401,33 +381,50 @@ export function MissionsPage() {
             updateMissionStatus(selectedMission.id, 'COMPLETED');
             setShowStopDialog(false);
           }}
-          title="Finalize Sortie Deployment"
-          description={`Are you sure you want to stop '${selectedMission.name}'? This will mark the mission as COMPLETED in PostgreSQL and park all robots.`}
-          confirmText="Confirm Stop"
+          title="Complete Mission"
+          description={`Mark "${selectedMission.name}" as completed and return assigned robots to idle?`}
+          confirmText="Complete Mission"
           variant="danger"
         />
       )}
 
-      {/* Create Mission Modal (POST /missions) */}
+      {/* Delete Mission Confirm Dialog */}
+      {selectedMission && (
+        <ConfirmDialog
+          isOpen={showDeleteDialog}
+          onClose={() => setShowDeleteDialog(false)}
+          onConfirm={async () => {
+            await deleteMission(selectedMission.id);
+            setShowDeleteDialog(false);
+            setSelectedMissionId(null);
+          }}
+          title="Delete Mission"
+          description={`Permanently delete "${selectedMission.name}"? Assigned robots and detections will be unlinked.`}
+          confirmText="Delete"
+          variant="danger"
+        />
+      )}
+
+      {/* Create Mission Modal */}
       {showCreateModal && (
         <Modal
           isOpen={showCreateModal}
           onClose={() => setShowCreateModal(false)}
-          title="Initialize New Search & Rescue Sortie"
-          subtitle="Registers a new operational mission in PostgreSQL (FastAPI)"
+          title="New Mission"
+          subtitle="Create a search and rescue mission"
         >
-          <form onSubmit={handleCreateSubmit} className="space-y-4 font-mono text-xs">
+          <form onSubmit={handleCreateSubmit} className="space-y-4 text-xs">
             {createError && (
-              <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 text-xs">
+              <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-500 text-xs">
                 {createError}
               </div>
             )}
 
             <div>
-              <label className="text-slate-400 block mb-1">Mission Codename:</label>
+              <label className="text-slate-600 dark:text-slate-300 font-medium block mb-1">Mission Name</label>
               <input
                 type="text"
-                placeholder="e.g. Operation Aegis Shield"
+                placeholder="e.g. North Wing Search"
                 value={newMissionName}
                 onChange={(e) => setNewMissionName(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500"
@@ -436,13 +433,26 @@ export function MissionsPage() {
             </div>
 
             <div>
-              <label className="text-slate-400 block mb-1">Mission Directive / Description:</label>
+              <label className="text-slate-600 dark:text-slate-300 font-medium block mb-1">Description</label>
               <textarea
                 rows={3}
-                placeholder="Deployment objective: Swarm autonomous reconnaissance across collapsed building sectors..."
+                placeholder="Search priorities or area notes..."
                 value={newMissionDesc}
                 onChange={(e) => setNewMissionDesc(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500"
+              />
+            </div>
+
+            <div>
+              <label className="text-slate-600 dark:text-slate-300 font-medium block mb-1">Target Area (m²)</label>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={newMissionTargetArea}
+                onChange={(e) => setNewMissionTargetArea(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-cyan-500"
+                required
               />
             </div>
 
@@ -464,10 +474,10 @@ export function MissionsPage() {
                 {actionLoading.create_mission ? (
                   <span className="flex items-center gap-1.5">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Initializing...
+                    Creating...
                   </span>
                 ) : (
-                  'Deploy Mission'
+                  'Create Mission'
                 )}
               </Button>
             </div>

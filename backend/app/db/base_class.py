@@ -10,4 +10,5 @@ from app.models.domain import (  # noqa: F401
     Detection,
     Alert,
     MissionEvent,
+    SystemSettings,
 )

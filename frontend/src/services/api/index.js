@@ -8,3 +8,4 @@ export * from './missionApi.js';
 export * from './robotApi.js';
 export * from './detectionApi.js';
 export * from './alertApi.js';
+export * from './settingsApi.js';

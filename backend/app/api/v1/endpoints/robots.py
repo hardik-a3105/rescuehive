@@ -4,8 +4,10 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.schemas.robot import RobotCreate, RobotUpdate, RobotResponse, RobotListResponse
-from app.services.robot_service import get_robots, get_robot_by_id, create_robot, update_robot, delete_robot
+from app.schemas.robot import RobotCreate, RobotUpdate, RobotTelemetryUpdate, RobotResponse, RobotListResponse
+from app.services.robot_service import (
+    get_robots, get_robot_by_id, create_robot, update_robot, ingest_robot_telemetry, delete_robot,
+)
 from app.core.security import get_current_user
 from app.models.domain import User
 
@@ -53,6 +55,17 @@ def api_update_robot(
 ):
     """Update robot telemetry and status fields."""
     return update_robot(db, robot_id, **data.model_dump(exclude_unset=True))
+
+
+@router.post("/{robot_id}/telemetry", response_model=RobotResponse, summary="Ingest robot telemetry")
+def api_ingest_robot_telemetry(
+    robot_id: UUID,
+    data: RobotTelemetryUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Ingest live simulator/hardware telemetry for a robot and synchronize mission coverage."""
+    return ingest_robot_telemetry(db, robot_id, **data.model_dump(exclude_unset=True))
 
 
 @router.delete("/{robot_id}", status_code=204, summary="Remove a robot")

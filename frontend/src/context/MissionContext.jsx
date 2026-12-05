@@ -9,9 +9,20 @@ import { useSettings } from './SettingsContext';
 
 const MissionContext = createContext();
 
+export function formatDurationSeconds(seconds) {
+  if (typeof seconds !== 'number' || Number.isNaN(seconds) || seconds < 0) {
+    return '00:00:00';
+  }
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 // ─── Normalizers ─────────────────────────────────────────────────────────────
 function normalizeRobot(r, idx = 0) {
   const isUAV =
+    r.robot_type === 'UAV' ||
     (r.name && r.name.toLowerCase().includes('uav')) ||
     (r.robot_id && r.robot_id.toLowerCase().includes('uav')) ||
     (r.name && r.name.toLowerCase().includes('hawk'));
@@ -20,20 +31,8 @@ function normalizeRobot(r, idx = 0) {
   const posY = typeof r.y === 'number' ? r.y : 0;
   const posZ = typeof r.z === 'number' ? r.z : 0;
 
-  // Specific deterministic coverage requirements:
-  // Robot Alpha: 20 m²
-  // Robot Bravo: 10 m²
-  // Robot Charlie: 0 m²
-  const coverageMap = {
-    'ROBOT-ALPHA': 20,
-    'Robot Alpha': 20,
-    'ROBOT-BRAVO': 10,
-    'Robot Bravo': 10,
-    'ROBOT-CHARLIE': 0,
-    'Robot Charlie': 0,
-  };
-  const coverage = coverageMap[r.robot_id] ?? coverageMap[r.name] ?? (r.status === 'OFFLINE' ? 0 : 20);
-  const isConnected = r.connection_status === 'CONNECTED' && r.status !== 'OFFLINE';
+  const connStatus = r.connection_status || (r.status === 'OFFLINE' ? 'DISCONNECTED' : 'CONNECTED');
+  const isOffline = r.status === 'OFFLINE' || connStatus === 'DISCONNECTED';
 
   return {
     ...r,
@@ -41,12 +40,13 @@ function normalizeRobot(r, idx = 0) {
     robot_id: r.robot_id || `ROBOT-${idx + 1}`,
     name: r.name || `Robot ${r.robot_id || idx + 1}`,
     callsign: r.robot_id || r.name,
-    type: isUAV ? 'Autonomous UAV (Aerial Quadrotor)' : 'Ground Rover (Autonomous UGV)',
-    status: r.status || 'IDLE',
-    battery: r.battery !== undefined && r.battery !== null ? Math.round(r.battery) : 80,
-    connection_status: r.connection_status || (r.status === 'OFFLINE' ? 'DISCONNECTED' : 'CONNECTED'),
-    connection: isConnected ? 'Nominal' : 'Offline',
-    signalStrength: isConnected ? -48 : 0,
+    type: isUAV ? 'Aerial Drone (UAV)' : 'Ground Rover (UGV)',
+    robot_type: r.robot_type || (isUAV ? 'UAV' : 'UGV'),
+    status: r.status || (isOffline ? 'OFFLINE' : 'IDLE'),
+    battery: typeof r.battery === 'number' ? Math.round(r.battery) : null,
+    connection_status: connStatus,
+    connection: isOffline ? 'Offline' : connStatus === 'WEAK' ? 'Weak' : 'Nominal',
+    signalStrength: isOffline ? null : (typeof r.signal_strength === 'number' ? r.signal_strength : null),
     x: posX,
     y: posY,
     z: posZ,
@@ -55,23 +55,18 @@ function normalizeRobot(r, idx = 0) {
       y: Number(posY.toFixed(1)),
       z: Number(posZ.toFixed(1)),
     },
-    currentTask: r.current_task || (r.status === 'OFFLINE' ? 'None' : 'Waiting for assignment'),
-    current_task: r.current_task || (r.status === 'OFFLINE' ? 'None' : 'Waiting for assignment'),
-    exploredArea: coverage,
-    speed: isConnected ? (isUAV ? '4.8 m/s' : '1.4 m/s') : '0.0 m/s',
-    temperature: '36.5 °C',
-    pathHistory: isConnected
-      ? [
-          { x: 0, y: 0 },
-          { x: Number((posX * 0.5).toFixed(1)), y: Number((posY * 0.5).toFixed(1)) },
-          { x: Number(posX.toFixed(1)), y: Number(posY.toFixed(1)) },
-        ]
-      : [{ x: 0, y: 0 }],
+    currentTask: r.current_task || (isOffline ? 'Offline / Disconnected' : 'Standby — awaiting task'),
+    current_task: r.current_task || (isOffline ? 'Offline / Disconnected' : 'Standby — awaiting task'),
+    exploredArea: typeof r.explored_area === 'number' ? r.explored_area : 0,
+    speed: isOffline ? 0 : (typeof r.speed === 'number' ? r.speed : null),
+    temperature: typeof r.temperature === 'number' ? r.temperature : null,
+    isOffline,
   };
 }
 
-function normalizeDetection(d, robotMap = {}) {
+function normalizeDetection(d, robotMap = {}, missionMap = {}) {
   const robot = robotMap[d.robot_id];
+  const mission = missionMap[d.mission_id];
   const typeMap = {
     PERSON: 'Victim',
     FIRE: 'Fire',
@@ -83,19 +78,13 @@ function normalizeDetection(d, robotMap = {}) {
   };
 
   const isVisionLLM = d.analysis_source === 'OLLAMA_VISION_LLM';
-  const posX = typeof d.x === 'number' ? d.x : (isVisionLLM ? null : 2.0);
-  const posY = typeof d.y === 'number' ? d.y : (isVisionLLM ? null : 3.0);
+  const posX = typeof d.x === 'number' ? d.x : null;
+  const posY = typeof d.y === 'number' ? d.y : null;
+  const hasCoordinates = posX !== null && posY !== null;
   const typeName = typeMap[d.detection_type] || d.detection_type || 'Object';
 
-  const defaultImg =
-    d.detection_type === 'PERSON'
-      ? 'https://images.unsplash.com/photo-1541888946425-d0fbb186c5f8?auto=format&fit=crop&w=600&q=80'
-      : d.detection_type === 'FIRE'
-      ? 'https://images.unsplash.com/photo-1525874684015-58379d421a52?auto=format&fit=crop&w=600&q=80'
-      : 'https://images.unsplash.com/photo-1584467735871-8e85353a8413?auto=format&fit=crop&w=600&q=80';
-
-  let resolvedImageUrl = d.image_path || defaultImg;
-  if (resolvedImageUrl.startsWith('/uploads')) {
+  let resolvedImageUrl = d.image_path || null;
+  if (resolvedImageUrl && resolvedImageUrl.startsWith('/uploads')) {
     const apiBase = import.meta.env.VITE_API_BASE_URL
       ? import.meta.env.VITE_API_BASE_URL.replace('/api/v1', '')
       : 'http://localhost:8000';
@@ -104,25 +93,32 @@ function normalizeDetection(d, robotMap = {}) {
 
   const locationSector = d.location_description
     ? d.location_description
-    : (posX !== null && posY !== null ? `Zone (${posX.toFixed(1)}, ${posY.toFixed(1)})` : 'Manual Image Upload');
+    : hasCoordinates
+    ? `Zone (${posX.toFixed(1)}m, ${posY.toFixed(1)}m)`
+    : isVisionLLM
+    ? 'Image Upload'
+    : 'Location Unavailable';
 
   const sourceName = isVisionLLM
-    ? `Ollama Vision (${d.model_name || 'gemma3:4b'})`
-    : (robot?.name || (d.robot_id ? `Robot ${String(d.robot_id).slice(0, 8)}` : 'Fleet Scout'));
+    ? 'AI Vision'
+    : robot?.name || (d.robot_id ? `Robot ${String(d.robot_id).slice(0, 8)}` : 'Robot Telemetry');
 
+  const conf = typeof d.confidence === 'number' ? d.confidence : 0;
   const detailsText = d.description
     ? `${d.description}${d.evidence ? ` • Evidence: ${d.evidence}` : ''}`
-    : `${typeName} detected with ${(d.confidence ? d.confidence * 100 : 85).toFixed(0)}% confidence.`;
+    : `${typeName} detected (${Math.round(conf * 100)}% confidence).`;
 
   return {
     ...d,
     id: d.id,
     type: typeName,
     detection_type: d.detection_type,
-    confidence: d.confidence !== undefined && d.confidence !== null ? d.confidence : 0.85,
+    confidence: conf,
     status: d.status || 'PENDING',
     robotId: d.robot_id,
     robotName: sourceName,
+    missionId: d.mission_id,
+    missionName: mission?.name || null,
     analysis_source: d.analysis_source || 'ROBOT_TELEMETRY',
     model_name: d.model_name,
     review_priority: d.review_priority || 'MEDIUM',
@@ -131,78 +127,69 @@ function normalizeDetection(d, robotMap = {}) {
     location_description: d.location_description,
     x: posX,
     y: posY,
-    z: d.z || 0,
+    z: typeof d.z === 'number' ? d.z : null,
+    hasCoordinates,
     location: {
       x: posX !== null ? Number(posX.toFixed(1)) : null,
       y: posY !== null ? Number(posY.toFixed(1)) : null,
       sector: locationSector,
     },
     imageUrl: resolvedImageUrl,
-    sensor: isVisionLLM ? 'Local Vision LLM (Gemma 3 4B)' : 'AI Vision / Multi-Spectrum Optical',
+    sensor: isVisionLLM ? `AI Vision (${d.model_name || 'gemma3:4b'})` : 'Robot Sensor',
     details: detailsText,
-    timestamp: d.timestamp ? new Date(d.timestamp).toLocaleTimeString() : 'Just now',
+    rawTimestamp: d.timestamp || null,
+    timestamp: d.timestamp ? new Date(d.timestamp).toLocaleTimeString() : 'Unknown',
   };
 }
 
-function normalizeAlert(a, robotMap = {}) {
+function normalizeAlert(a, robotMap = {}, missionMap = {}) {
   const robot = robotMap[a.robot_id];
+  const mission = missionMap[a.mission_id];
+  const sectorLabel =
+    robot && typeof robot.x === 'number' && typeof robot.y === 'number'
+      ? `${mission?.name || 'Mission'} (${robot.x.toFixed(1)}m, ${robot.y.toFixed(1)}m)`
+      : mission?.name || null;
+
   return {
     ...a,
     id: a.id,
-    title: a.title || 'Operational Notification',
-    description: a.message || a.title || 'Telemetry trigger registered',
+    title: a.title || 'Alert',
+    description: a.message || a.title || '',
     message: a.message || a.title,
     severity: a.severity || 'LOW',
     status: a.status || 'ACTIVE',
-    acknowledged: a.status === 'ACKNOWLEDGED',
-    robotName: robot?.name || 'Overwatch Core',
-    sector: 'Exploration Zone',
-    timestamp: a.created_at ? new Date(a.created_at).toLocaleTimeString() : 'Just now',
+    acknowledged: a.status === 'ACKNOWLEDGED' || a.status === 'RESOLVED',
+    robotName: robot?.name || 'System',
+    sector: sectorLabel,
+    timestamp: a.created_at ? new Date(a.created_at).toLocaleTimeString() : 'Unknown',
   };
 }
 
-function normalizeMission(m) {
+function normalizeMission(m, robotsList = []) {
   const durationSec = typeof m.duration === 'number' ? m.duration : 0;
-  const hours = Math.floor(durationSec / 3600);
-  const minutes = Math.floor((durationSec % 3600) / 60);
-  const seconds = Math.floor(durationSec % 60);
-  const durationStr = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-
   const exploredArea = typeof m.explored_area === 'number' ? m.explored_area : 0;
-  const isBasicExploration = m.name && m.name.toLowerCase().includes('basic exploration');
-  const isVictimDetection = m.name && m.name.toLowerCase().includes('victim detection');
+  const targetArea = typeof m.target_area === 'number' && m.target_area > 0 ? m.target_area : 100;
+  const exploredAreaPercent =
+    typeof m.explored_area_percent === 'number'
+      ? m.explored_area_percent
+      : targetArea > 0
+      ? Math.min(100, Math.round((exploredArea / targetArea) * 1000) / 10)
+      : 0;
 
-  let assignedRobots = ['Robot Alpha', 'Robot Bravo'];
-  let objectives = [];
+  const assignedRobots =
+    Array.isArray(m.assigned_robots) && m.assigned_robots.length > 0
+      ? m.assigned_robots
+      : robotsList.filter((r) => r.mission_id === m.id);
 
-  if (isBasicExploration) {
-    assignedRobots = ['Robot Alpha', 'Robot Bravo'];
-    const isCompleted = m.status === 'COMPLETED';
-    const isStarted = m.status === 'ACTIVE' || m.status === 'PAUSED' || isCompleted;
-    objectives = [
-      { text: 'Start exploration', completed: isStarted },
-      { text: 'Survey assigned area', completed: isCompleted },
-      { text: 'Complete mission', completed: isCompleted },
-    ];
-  } else if (isVictimDetection) {
-    assignedRobots = ['Robot Alpha'];
-    const isCompleted = m.status === 'COMPLETED';
-    const isStarted = m.status === 'ACTIVE' || m.status === 'PAUSED' || isCompleted;
-    objectives = [
-      { text: 'Start mission', completed: isStarted },
-      { text: 'Scan assigned area', completed: isCompleted },
-      { text: 'Review victim detection', completed: isCompleted },
-    ];
-  } else {
-    assignedRobots = ['Robot Alpha'];
-    const isCompleted = m.status === 'COMPLETED';
-    const isStarted = m.status === 'ACTIVE' || m.status === 'PAUSED' || isCompleted;
-    objectives = [
-      { text: 'Initialize sortie perimeter', completed: isStarted },
-      { text: 'Perform autonomous scan', completed: isCompleted },
-      { text: 'Finalize mission deployment', completed: isCompleted },
-    ];
-  }
+  const isCompleted = m.status === 'COMPLETED';
+  const isStarted = ['ACTIVE', 'PAUSED', 'COMPLETED'].includes(m.status);
+
+  const objectives = [
+    { text: 'Assign robots to mission', completed: assignedRobots.length > 0 },
+    { text: 'Start search & rescue mission', completed: isStarted },
+    { text: 'Record area exploration data', completed: exploredArea > 0 || isCompleted },
+    { text: 'Complete mission', completed: isCompleted },
+  ];
 
   const completedCount = objectives.filter((o) => o.completed).length;
 
@@ -213,18 +200,19 @@ function normalizeMission(m) {
     code: `MSN-${String(m.id).slice(0, 6).toUpperCase()}`,
     type: 'Search & Rescue Operation',
     status: m.status || 'PLANNED',
-    duration: durationStr,
+    duration: formatDurationSeconds(durationSec),
     durationSec,
-    exploredAreaSqM: Math.round(exploredArea),
-    exploredAreaPercent: Math.min(100, Math.round(exploredArea * 5)),
-    location: 'Disaster Zone Alpha',
-    leadCommander: 'Incident Command Post',
+    exploredAreaSqM: Number(exploredArea.toFixed(1)),
+    targetAreaSqM: Number(targetArea.toFixed(1)),
+    exploredAreaPercent,
     startDate: m.started_at
-      ? new Date(m.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      : (m.created_at ? new Date(m.created_at).toLocaleDateString() : 'Pending'),
+      ? new Date(m.started_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : m.created_at
+      ? new Date(m.created_at).toLocaleDateString()
+      : 'Pending',
     robotCount: assignedRobots.length,
     assignedRobots,
-    assignedRobotsText: assignedRobots.join(' and '),
+    assignedRobotsText: assignedRobots.length > 0 ? assignedRobots.map((r) => r.name).join(', ') : 'None assigned',
     objectives,
     completedObjectivesText: `${completedCount} of ${objectives.length}`,
   };
@@ -241,6 +229,13 @@ export function MissionProvider({ children }) {
   const [missions, setMissions] = useState([]);
   const [dashboardSummary, setDashboardSummary] = useState(null);
   const [activeMissionId, setActiveMissionId] = useState(null);
+  const [liveTickOffset, setLiveTickOffset] = useState(0);
+
+  const robotsRef = useRef([]);
+  const missionsRef = useRef([]);
+  const seenAlertIdsRef = useRef(null);
+
+  const SEVERITY_RANK = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 
   // ─── Loading / error state ───────────────────────────────────────
   const [loading, setLoading] = useState({
@@ -262,32 +257,41 @@ export function MissionProvider({ children }) {
   // ─── Toast notifications ─────────────────────────────────────────
   const [notifications, setNotifications] = useState([]);
 
-  const addNotification = useCallback((message, type = 'info') => {
-    const id = Date.now() + Math.random();
-    setNotifications((prev) => [...prev, { id, message, type, time: new Date().toLocaleTimeString() }]);
-    if (type === 'error' || type === 'warning') {
-      playAlertSound('HIGH');
-    } else {
-      playAlertSound('MEDIUM');
-    }
-    setTimeout(() => {
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
-    }, 4500);
-  }, [playAlertSound]);
+  const addNotification = useCallback(
+    (message, type = 'info', forceSound = true) => {
+      const id = Date.now() + Math.random();
+      const timeoutMs = (Number(settings?.toastDurationSec) || 5) * 1000;
+      setNotifications((prev) => [...prev, { id, message, type, time: new Date().toLocaleTimeString() }]);
+      if (forceSound) {
+        if (type === 'error' || type === 'warning') {
+          playAlertSound('HIGH');
+        } else {
+          playAlertSound('MEDIUM');
+        }
+      }
+      setTimeout(() => {
+        setNotifications((prev) => prev.filter((n) => n.id !== id));
+      }, timeoutMs);
+    },
+    [playAlertSound, settings?.toastDurationSec]
+  );
 
   const removeNotification = useCallback((id) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));
   }, []);
 
   // ─── Data fetchers ───────────────────────────────────────────────
-  const fetchDashboard = useCallback(async () => {
+  const fetchDashboard = useCallback(async (missionIdOverride = null) => {
     setLoading((l) => ({ ...l, dashboard: true }));
     setErrors((e) => ({ ...e, dashboard: null }));
     try {
-      const data = await getDashboardSummary();
+      const data = await getDashboardSummary(missionIdOverride);
       setDashboardSummary(data);
+      setLiveTickOffset(0);
+      return data;
     } catch (err) {
       setErrors((e) => ({ ...e, dashboard: err }));
+      throw err;
     } finally {
       setLoading((l) => ({ ...l, dashboard: false }));
     }
@@ -299,17 +303,20 @@ export function MissionProvider({ children }) {
     try {
       const data = await missionApi.getMissions();
       const rawMissions = data?.missions || [];
-      const normalized = rawMissions.map(normalizeMission);
+      const normalized = rawMissions.map((m) => normalizeMission(m, robotsRef.current));
+      missionsRef.current = normalized;
       setMissions(normalized);
+      setLiveTickOffset(0);
 
-      // Auto-select active or first mission if not set
       setActiveMissionId((prev) => {
         if (prev && normalized.some((m) => m.id === prev)) return prev;
         const active = normalized.find((m) => m.status === 'ACTIVE');
         return active?.id || normalized[0]?.id || null;
       });
+      return normalized;
     } catch (err) {
       setErrors((e) => ({ ...e, missions: err }));
+      throw err;
     } finally {
       setLoading((l) => ({ ...l, missions: false }));
     }
@@ -321,9 +328,13 @@ export function MissionProvider({ children }) {
     try {
       const data = await robotApi.getRobots();
       const rawRobots = data?.robots || [];
-      setRobots(rawRobots.map(normalizeRobot));
+      const normalized = rawRobots.map(normalizeRobot);
+      robotsRef.current = normalized;
+      setRobots(normalized);
+      return normalized;
     } catch (err) {
       setErrors((e) => ({ ...e, robots: err }));
+      throw err;
     } finally {
       setLoading((l) => ({ ...l, robots: false }));
     }
@@ -336,16 +347,23 @@ export function MissionProvider({ children }) {
       const data = await detectionApi.getDetections();
       const rawDetections = data?.detections || [];
       const robotMap = {};
-      robots.forEach((r) => {
+      robotsRef.current.forEach((r) => {
         robotMap[r.id] = r;
       });
-      setDetections(rawDetections.map((d) => normalizeDetection(d, robotMap)));
+      const missionMap = {};
+      missionsRef.current.forEach((m) => {
+        missionMap[m.id] = m;
+      });
+      const normalized = rawDetections.map((d) => normalizeDetection(d, robotMap, missionMap));
+      setDetections(normalized);
+      return normalized;
     } catch (err) {
       setErrors((e) => ({ ...e, detections: err }));
+      throw err;
     } finally {
       setLoading((l) => ({ ...l, detections: false }));
     }
-  }, [robots]);
+  }, []);
 
   const fetchAlerts = useCallback(async () => {
     setLoading((l) => ({ ...l, alerts: true }));
@@ -354,25 +372,57 @@ export function MissionProvider({ children }) {
       const data = await alertApiService.getAlerts();
       const rawAlerts = data?.alerts || [];
       const robotMap = {};
-      robots.forEach((r) => {
+      robotsRef.current.forEach((r) => {
         robotMap[r.id] = r;
       });
-      setAlerts(rawAlerts.map((a) => normalizeAlert(a, robotMap)));
+      const missionMap = {};
+      missionsRef.current.forEach((m) => {
+        missionMap[m.id] = m;
+      });
+      const normalized = rawAlerts.map((a) => normalizeAlert(a, robotMap, missionMap));
+      setAlerts(normalized);
+
+      const minRank = SEVERITY_RANK[settings?.minAlertSeverity || 'MEDIUM'] || 2;
+      if (seenAlertIdsRef.current === null) {
+        seenAlertIdsRef.current = new Set(normalized.map((a) => a.id));
+      } else {
+        normalized.forEach((a) => {
+          if (!seenAlertIdsRef.current.has(a.id)) {
+            seenAlertIdsRef.current.add(a.id);
+            const rank = SEVERITY_RANK[a.severity] || 1;
+            if (!a.acknowledged && rank >= minRank) {
+              const notifType = rank >= 3 ? 'error' : 'warning';
+              addNotification(`${a.severity}: ${a.title}`, notifType, true);
+            }
+          }
+        });
+      }
+      return normalized;
     } catch (err) {
       setErrors((e) => ({ ...e, alerts: err }));
+      throw err;
     } finally {
       setLoading((l) => ({ ...l, alerts: false }));
     }
-  }, [robots]);
+  }, [addNotification, settings?.minAlertSeverity]);
 
   const refreshAll = useCallback(async () => {
-    await Promise.allSettled([
-      fetchDashboard(),
-      fetchMissions(),
+    const baseResults = await Promise.allSettled([
       fetchRobots(),
+      fetchMissions(),
+      fetchDashboard(),
+    ]);
+    const detailResults = await Promise.allSettled([
       fetchDetections(),
       fetchAlerts(),
     ]);
+    const allResults = [...baseResults, ...detailResults];
+    const failed = allResults.filter((r) => r.status === 'rejected');
+    return {
+      ok: failed.length === 0,
+      failedCount: failed.length,
+      firstError: failed[0]?.reason || null,
+    };
   }, [fetchDashboard, fetchMissions, fetchRobots, fetchDetections, fetchAlerts]);
 
   // ─── Polling effect ──────────────────────────────────────────────
@@ -384,6 +434,8 @@ export function MissionProvider({ children }) {
       setDetections([]);
       setAlerts([]);
       setMissions([]);
+      robotsRef.current = [];
+      missionsRef.current = [];
       setDashboardSummary(null);
       setActiveMissionId(null);
       return;
@@ -401,124 +453,188 @@ export function MissionProvider({ children }) {
     };
   }, [isAuthenticated, refreshAll, settings?.refreshRate]);
 
+  // Live 1s clock tick while active sortie is running
+  const hasActiveMission =
+    missions.some((m) => m.status === 'ACTIVE') || dashboardSummary?.active_mission_status === 'ACTIVE';
+
+  useEffect(() => {
+    if (!isAuthenticated || !hasActiveMission) return;
+    const timer = setInterval(() => {
+      setLiveTickOffset((t) => t + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isAuthenticated, hasActiveMission]);
+
   // ─── Action: Update detection status (Confirm / Dismiss) ──────────
-  const updateDetectionStatus = useCallback(async (detectionId, newStatus) => {
-    const actionKey = `det_${detectionId}_${newStatus}`;
-    setActionLoading((prev) => ({ ...prev, [actionKey]: true }));
-    try {
-      if (newStatus === 'CONFIRMED') {
-        await detectionApi.confirmDetection(detectionId);
-        addNotification('Detection confirmed in database', 'success');
-      } else if (newStatus === 'DISMISSED') {
-        await detectionApi.dismissDetection(detectionId);
-        addNotification('Detection dismissed in database', 'warning');
+  const updateDetectionStatus = useCallback(
+    async (detectionId, newStatus) => {
+      const actionKey = `det_${detectionId}_${newStatus}`;
+      setActionLoading((prev) => ({ ...prev, [actionKey]: true }));
+      try {
+        if (newStatus === 'CONFIRMED') {
+          await detectionApi.confirmDetection(detectionId);
+          addNotification('Detection confirmed', 'success');
+        } else if (newStatus === 'DISMISSED') {
+          await detectionApi.dismissDetection(detectionId);
+          addNotification('Detection dismissed', 'warning');
+        }
+        await Promise.all([fetchDetections(), fetchDashboard()]);
+      } catch (err) {
+        addNotification(`Failed to update detection: ${err.message}`, 'error');
+        throw err;
+      } finally {
+        setActionLoading((prev) => ({ ...prev, [actionKey]: false }));
       }
-      await Promise.all([fetchDetections(), fetchDashboard()]);
-    } catch (err) {
-      addNotification(`Failed to update detection: ${err.message}`, 'error');
-      throw err;
-    } finally {
-      setActionLoading((prev) => ({ ...prev, [actionKey]: false }));
-    }
-  }, [addNotification, fetchDetections, fetchDashboard]);
+    },
+    [addNotification, fetchDetections, fetchDashboard]
+  );
 
   // ─── Action: Mission control (Start / Pause / Resume / Stop) ───────
-  const updateMissionStatus = useCallback(async (missionId, newStatus) => {
-    const actionKey = `mission_${missionId}_${newStatus}`;
-    setActionLoading((prev) => ({ ...prev, [actionKey]: true }));
-    try {
-      let result;
-      switch (newStatus) {
-        case 'ACTIVE':
-          result = await missionApi.startMission(missionId);
-          addNotification('Mission started — database updated (Webots simulator disconnected)', 'success');
-          break;
-        case 'PAUSED':
-          result = await missionApi.pauseMission(missionId);
-          addNotification('Mission paused — database updated (Webots simulator disconnected)', 'info');
-          break;
-        case 'RESUMED':
-          result = await missionApi.resumeMission(missionId);
-          addNotification('Mission resumed — database updated (Webots simulator disconnected)', 'success');
-          break;
-        case 'COMPLETED':
-        case 'ABORTED':
-          result = await missionApi.stopMission(missionId);
-          addNotification('Mission stopped and marked COMPLETED in database', 'warning');
-          break;
-        default:
-          break;
+  const updateMissionStatus = useCallback(
+    async (missionId, newStatus) => {
+      const actionKey = `mission_${missionId}_${newStatus}`;
+      setActionLoading((prev) => ({ ...prev, [actionKey]: true }));
+      try {
+        let result;
+        switch (newStatus) {
+          case 'ACTIVE':
+            result = await missionApi.startMission(missionId);
+            addNotification('Mission started', 'success');
+            break;
+          case 'PAUSED':
+            result = await missionApi.pauseMission(missionId);
+            addNotification('Mission paused', 'info');
+            break;
+          case 'RESUMED':
+            result = await missionApi.resumeMission(missionId);
+            addNotification('Mission resumed', 'success');
+            break;
+          case 'COMPLETED':
+          case 'ABORTED':
+            result = await missionApi.stopMission(missionId);
+            addNotification('Mission completed', 'warning');
+            break;
+          default:
+            break;
+        }
+        await Promise.all([fetchMissions(), fetchDashboard()]);
+        return result;
+      } catch (err) {
+        addNotification(`Mission command failed: ${err.message}`, 'error');
+        throw err;
+      } finally {
+        setActionLoading((prev) => ({ ...prev, [actionKey]: false }));
       }
-      await Promise.all([fetchMissions(), fetchDashboard()]);
-      return result;
-    } catch (err) {
-      addNotification(`Mission command failed: ${err.message}`, 'error');
-      throw err;
-    } finally {
-      setActionLoading((prev) => ({ ...prev, [actionKey]: false }));
-    }
-  }, [addNotification, fetchMissions, fetchDashboard]);
+    },
+    [addNotification, fetchMissions, fetchDashboard]
+  );
+
+  // ─── Action: Delete mission ──────────────────────────────────────
+  const handleDeleteMission = useCallback(
+    async (missionId) => {
+      const actionKey = `delete_mission_${missionId}`;
+      setActionLoading((prev) => ({ ...prev, [actionKey]: true }));
+      try {
+        await missionApi.deleteMission(missionId);
+        addNotification('Mission deleted', 'info');
+        await Promise.all([fetchMissions(), fetchRobots(), fetchDashboard()]);
+      } catch (err) {
+        addNotification(`Failed to delete mission: ${err.message}`, 'error');
+        throw err;
+      } finally {
+        setActionLoading((prev) => ({ ...prev, [actionKey]: false }));
+      }
+    },
+    [addNotification, fetchMissions, fetchRobots, fetchDashboard]
+  );
 
   // ─── Action: Update robot telemetry/task ─────────────────────────
-  const updateRobotStatus = useCallback(async (robotId, newStatus, currentTask) => {
-    const actionKey = `robot_${robotId}`;
-    setActionLoading((prev) => ({ ...prev, [actionKey]: true }));
-    try {
-      // Map PAUSED to IDLE if passed from UI, because backend RobotStatus enum uses IDLE
-      const backendStatus = newStatus === 'PAUSED' ? 'IDLE' : newStatus;
-      const payload = { status: backendStatus };
-      if (currentTask) payload.current_task = currentTask;
-      await robotApi.updateRobot(robotId, payload);
-      addNotification(`Robot status updated to ${backendStatus} (Webots simulator disconnected — database updated)`, 'success');
-      await Promise.all([fetchRobots(), fetchDashboard()]);
-    } catch (err) {
-      addNotification(`Failed to update robot: ${err.message}`, 'error');
-      throw err;
-    } finally {
-      setActionLoading((prev) => ({ ...prev, [actionKey]: false }));
-    }
-  }, [addNotification, fetchRobots, fetchDashboard]);
+  const updateRobotStatus = useCallback(
+    async (robotId, newStatus, currentTask, extraPayload = {}) => {
+      const actionKey = `robot_${robotId}`;
+      setActionLoading((prev) => ({ ...prev, [actionKey]: true }));
+      try {
+        const backendStatus = newStatus === 'PAUSED' ? 'IDLE' : newStatus;
+        const payload = { ...extraPayload };
+        if (backendStatus) payload.status = backendStatus;
+        if (currentTask !== undefined && currentTask !== null) payload.current_task = currentTask;
+        await robotApi.updateRobot(robotId, payload);
+        addNotification(`Robot updated (${backendStatus || 'assigned'})`, 'success');
+        await Promise.all([fetchRobots(), fetchMissions(), fetchDashboard()]);
+      } catch (err) {
+        addNotification(`Failed to update robot: ${err.message}`, 'error');
+        throw err;
+      } finally {
+        setActionLoading((prev) => ({ ...prev, [actionKey]: false }));
+      }
+    },
+    [addNotification, fetchRobots, fetchMissions, fetchDashboard]
+  );
 
   // ─── Action: Acknowledge alert ───────────────────────────────────
-  const handleAcknowledgeAlert = useCallback(async (alertId) => {
-    const actionKey = `alert_${alertId}`;
-    setActionLoading((prev) => ({ ...prev, [actionKey]: true }));
-    try {
-      await alertApiService.acknowledgeAlert(alertId);
-      addNotification('Alert acknowledged in database by Incident Commander', 'success');
-      await Promise.all([fetchAlerts(), fetchDashboard()]);
-    } catch (err) {
-      addNotification(`Failed to acknowledge alert: ${err.message}`, 'error');
-    } finally {
-      setActionLoading((prev) => ({ ...prev, [actionKey]: false }));
-    }
-  }, [addNotification, fetchAlerts, fetchDashboard]);
+  const handleAcknowledgeAlert = useCallback(
+    async (alertId) => {
+      const actionKey = `alert_${alertId}`;
+      setActionLoading((prev) => ({ ...prev, [actionKey]: true }));
+      try {
+        await alertApiService.acknowledgeAlert(alertId);
+        addNotification('Alert acknowledged', 'success');
+        await Promise.all([fetchAlerts(), fetchDashboard()]);
+      } catch (err) {
+        addNotification(`Failed to acknowledge alert: ${err.message}`, 'error');
+      } finally {
+        setActionLoading((prev) => ({ ...prev, [actionKey]: false }));
+      }
+    },
+    [addNotification, fetchAlerts, fetchDashboard]
+  );
 
   // ─── Action: Create mission ──────────────────────────────────────
-  const handleCreateMission = useCallback(async ({ name, description }) => {
-    setActionLoading((prev) => ({ ...prev, create_mission: true }));
-    try {
-      const newMission = await missionApi.createMission({ name, description });
-      addNotification(`Mission "${name}" initialized successfully`, 'success');
-      await Promise.all([fetchMissions(), fetchDashboard()]);
-      if (newMission?.id) {
-        setActiveMissionId(newMission.id);
+  const handleCreateMission = useCallback(
+    async ({ name, description, target_area }) => {
+      setActionLoading((prev) => ({ ...prev, create_mission: true }));
+      try {
+        const newMission = await missionApi.createMission({ name, description, target_area });
+        addNotification(`Mission "${name}" created`, 'success');
+        await Promise.all([fetchMissions(), fetchDashboard()]);
+        if (newMission?.id) {
+          setActiveMissionId(newMission.id);
+        }
+        return newMission;
+      } catch (err) {
+        addNotification(`Failed to create mission: ${err.message}`, 'error');
+        throw err;
+      } finally {
+        setActionLoading((prev) => ({ ...prev, create_mission: false }));
       }
-      return newMission;
-    } catch (err) {
-      addNotification(`Failed to create mission: ${err.message}`, 'error');
-      throw err;
-    } finally {
-      setActionLoading((prev) => ({ ...prev, create_mission: false }));
-    }
-  }, [addNotification, fetchMissions, fetchDashboard]);
+    },
+    [addNotification, fetchMissions, fetchDashboard]
+  );
 
   // ─── Derived values ──────────────────────────────────────────────
   const activeMission =
-    missions.find((m) => m.id === activeMissionId) ||
+    (dashboardSummary?.active_mission_id &&
+      missions.find((m) => m.id === dashboardSummary.active_mission_id)) ||
     missions.find((m) => m.status === 'ACTIVE') ||
+    missions.find((m) => m.id === activeMissionId) ||
     missions[0] ||
     null;
+
+  const liveMissions = missions.map((m) => {
+    if (m.status !== 'ACTIVE') return m;
+    const totalSec = m.durationSec + liveTickOffset;
+    return {
+      ...m,
+      durationSec: totalSec,
+      duration: formatDurationSeconds(totalSec),
+    };
+  });
+
+  const liveActiveMission = activeMission
+    ? liveMissions.find((m) => m.id === activeMission.id) || activeMission
+    : null;
+
+  const isBackendOnline = !errors.dashboard && !errors.missions && !errors.robots;
 
   return (
     <MissionContext.Provider
@@ -527,11 +643,13 @@ export function MissionProvider({ children }) {
         robots,
         detections,
         alerts,
-        missions,
+        missions: liveMissions,
         dashboardSummary,
-        activeMission,
+        activeMission: liveActiveMission,
         activeMissionId,
         setActiveMissionId,
+        liveTickOffset,
+        isBackendOnline,
 
         // State
         loading,
@@ -544,6 +662,7 @@ export function MissionProvider({ children }) {
         removeNotification,
         updateDetectionStatus,
         updateMissionStatus,
+        deleteMission: handleDeleteMission,
         updateRobotStatus,
         acknowledgeAlert: handleAcknowledgeAlert,
         createMission: handleCreateMission,

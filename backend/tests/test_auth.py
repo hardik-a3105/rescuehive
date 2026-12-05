@@ -136,3 +136,71 @@ def test_get_me_invalid_token(client):
         "Authorization": "Bearer invalid-token-here",
     })
     assert response.status_code == 401
+
+
+def test_update_me_profile(client):
+    """PATCH /api/v1/auth/me should update operator display name."""
+    client.post("/api/v1/auth/register", json={
+        "name": "Original Name",
+        "email": "update_me@rescuehive.dev",
+        "password": "updatepass123",
+        "role": "FIELD_OPERATOR",
+    })
+    login_resp = client.post("/api/v1/auth/login", json={
+        "email": "update_me@rescuehive.dev",
+        "password": "updatepass123",
+    })
+    token = login_resp.json()["access_token"]
+
+    patch_resp = client.patch(
+        "/api/v1/auth/me",
+        json={"name": "Updated Commander"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["name"] == "Updated Commander"
+
+
+def test_change_password(client):
+    """POST /api/v1/auth/change-password should verify current password and persist new hash."""
+    client.post("/api/v1/auth/register", json={
+        "name": "Pass Changer",
+        "email": "pwchange@rescuehive.dev",
+        "password": "oldpassword1",
+        "role": "FIELD_OPERATOR",
+    })
+    login_resp = client.post("/api/v1/auth/login", json={
+        "email": "pwchange@rescuehive.dev",
+        "password": "oldpassword1",
+    })
+    token = login_resp.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Wrong current password
+    bad = client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "wrongpassword", "new_password": "newpassword1"},
+        headers=headers,
+    )
+    assert bad.status_code == 400
+
+    # Valid password change
+    ok = client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "oldpassword1", "new_password": "newpassword1"},
+        headers=headers,
+    )
+    assert ok.status_code == 200
+
+    # Old password fails, new password succeeds
+    old_login = client.post("/api/v1/auth/login", json={
+        "email": "pwchange@rescuehive.dev",
+        "password": "oldpassword1",
+    })
+    assert old_login.status_code == 401
+
+    new_login = client.post("/api/v1/auth/login", json={
+        "email": "pwchange@rescuehive.dev",
+        "password": "newpassword1",
+    })
+    assert new_login.status_code == 200

@@ -94,26 +94,30 @@ def seed():
         print("\n[4/6] Creating 2 simplified demo missions...")
         now = datetime.now(timezone.utc)
 
-        # Mission A: Basic Exploration (ACTIVE, 20 m², 00:05:00)
+        # Mission A: Basic Exploration (ACTIVE, 20 m², target 100 m², 00:05:00+)
         mission_a = Mission(
             name="Basic Exploration",
             description="Systematic sector exploration and perimeter assessment.",
             status=MissionStatus.ACTIVE,
             started_at=now - timedelta(minutes=5),
+            last_resumed_at=now,
             duration=300.0,
             explored_area=20.0,
+            target_area=100.0,
             created_by=commander_user.id,
         )
         db.add(mission_a)
 
-        # Mission B: Victim Detection Test (PLANNED, 0 m², 00:00:00)
+        # Mission B: Victim Detection Test (PLANNED, 0 m², target 100 m², 00:00:00)
         mission_b = Mission(
             name="Victim Detection Test",
             description="Scan assigned sector and review victim detection.",
             status=MissionStatus.PLANNED,
             started_at=None,
+            last_resumed_at=None,
             duration=0.0,
             explored_area=0.0,
+            target_area=100.0,
             created_by=commander_user.id,
         )
         db.add(mission_b)
@@ -127,12 +131,17 @@ def seed():
         robot_alpha = Robot(
             robot_id="ROBOT-ALPHA",
             name="Robot Alpha",
+            robot_type="UGV",
             status=RobotStatus.ACTIVE,
             battery=80.0,
             connection_status=ConnectionStatus.CONNECTED,
             x=2.0,
             y=3.0,
             z=0.0,
+            explored_area=20.0,
+            signal_strength=-52.0,
+            speed=1.4,
+            temperature=36.2,
             current_task="Basic exploration",
             mission_id=mission_a.id,
             last_seen=now,
@@ -143,12 +152,17 @@ def seed():
         robot_bravo = Robot(
             robot_id="ROBOT-BRAVO",
             name="Robot Bravo",
+            robot_type="UGV",
             status=RobotStatus.IDLE,
             battery=65.0,
             connection_status=ConnectionStatus.CONNECTED,
             x=5.0,
             y=4.0,
             z=0.0,
+            explored_area=10.0,
+            signal_strength=-58.0,
+            speed=0.0,
+            temperature=34.8,
             current_task="Waiting for assignment",
             mission_id=mission_a.id,
             last_seen=now,
@@ -159,12 +173,17 @@ def seed():
         robot_charlie = Robot(
             robot_id="ROBOT-CHARLIE",
             name="Robot Charlie",
+            robot_type="UGV",
             status=RobotStatus.OFFLINE,
             battery=45.0,
             connection_status=ConnectionStatus.DISCONNECTED,
             x=0.0,
             y=0.0,
             z=0.0,
+            explored_area=0.0,
+            signal_strength=None,
+            speed=None,
+            temperature=None,
             current_task="None",
             mission_id=None,
             last_seen=now - timedelta(hours=4),

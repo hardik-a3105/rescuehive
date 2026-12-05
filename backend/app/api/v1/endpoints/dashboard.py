@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends
+from typing import Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -12,6 +15,7 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
 @router.get("/summary", response_model=DashboardSummary, summary="Get dashboard summary")
 def api_dashboard_summary(
+    mission_id: Optional[UUID] = Query(None, description="Optional mission ID to scope summary metrics"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -19,4 +23,4 @@ def api_dashboard_summary(
     Return aggregated mission intelligence data for the command center dashboard.
     Includes active mission, robot counts, detections, hazards, and alerts.
     """
-    return get_dashboard_summary(db)
+    return get_dashboard_summary(db, mission_id=mission_id)

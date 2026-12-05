@@ -11,8 +11,8 @@ export async function getMissionById(missionId) {
   return api.get(`/missions/${missionId}`);
 }
 
-export async function createMission({ name, description }) {
-  return api.post('/missions', { name, description });
+export async function createMission({ name, description, target_area }) {
+  return api.post('/missions', { name, description, target_area });
 }
 
 export async function updateMission(missionId, data) {
