@@ -30,6 +30,7 @@ export function DashboardPage() {
     missions,
     activeMission,
     dashboardSummary,
+    simulatorStatus,
     liveTickOffset,
     isBackendOnline,
     loading,
@@ -215,6 +216,7 @@ export function DashboardPage() {
       <MapView
         robots={robots}
         detections={detections}
+        simulatorStatus={simulatorStatus}
         selectedRobotId={selectedRobotId}
         onSelectRobot={(id) => setSelectedRobotId(id)}
         onConfirmDetection={(id) => updateDetectionStatus(id, 'CONFIRMED')}

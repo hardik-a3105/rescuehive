@@ -11,4 +11,5 @@ from app.models.domain import (  # noqa: F401
     Alert,
     MissionEvent,
     SystemSettings,
+    RobotPoseHistory,
 )

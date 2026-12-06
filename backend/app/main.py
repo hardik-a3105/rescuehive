@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import sys
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,7 +40,21 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("Could not auto-create tables (PostgreSQL may not be running): %s", exc)
 
+    # Start remote simulator background polling loop outside automated tests
+    sim_task = None
+    if "pytest" not in sys.modules:
+        from app.db.session import SessionLocal
+        from app.services.simulator_service import simulator_background_loop
+        sim_task = asyncio.create_task(simulator_background_loop(SessionLocal))
+
     yield
+
+    if sim_task is not None:
+        sim_task.cancel()
+        try:
+            await sim_task
+        except asyncio.CancelledError:
+            pass
     logger.info("Shutting down RescueHive backend")
 
 

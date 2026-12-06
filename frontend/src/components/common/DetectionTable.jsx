@@ -70,6 +70,10 @@ export function DetectionTable({
                     <span className="px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-500/25 text-cyan-600 dark:text-cyan-400 text-[11px]">
                       AI Vision
                     </span>
+                  ) : det.analysis_source === 'GAZEBO_YOLO' ? (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 text-[11px]">
+                      {det.robotName || 'Gazebo YOLO'}
+                    </span>
                   ) : (
                     det.robotName
                   )}

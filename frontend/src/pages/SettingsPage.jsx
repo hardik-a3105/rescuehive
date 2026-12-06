@@ -45,7 +45,7 @@ export function SettingsPage() {
     playAlertSound,
   } = useSettings();
   const { user, isAdmin, isCommander, updateProfile, changePassword } = useAuth();
-  const { addNotification } = useMission();
+  const { addNotification, simulatorStatus, triggerSimulatorSync, actionLoading } = useMission();
 
   const [activeTab, setActiveTab] = useState('general');
 
@@ -220,18 +220,32 @@ export function SettingsPage() {
     e.preventDefault();
     clearFeedback();
     const bridgeUrl = (sysForm.simulator_bridge_url || '').trim();
+    const pollSec = Number(sysForm.simulator_poll_interval_sec);
+    const staleSec = Number(sysForm.simulator_stale_timeout_sec);
+
     if (isAdmin && !/^(https?|wss?):\/\/.+/.test(bridgeUrl)) {
       setSectionError('Bridge URL must start with http://, https://, ws://, or wss://');
       return;
     }
+    if (isAdmin && (Number.isNaN(pollSec) || pollSec < 1 || pollSec > 60)) {
+      setSectionError('Poll interval must be between 1 and 60 seconds.');
+      return;
+    }
+    if (isAdmin && (Number.isNaN(staleSec) || staleSec < 5 || staleSec > 300)) {
+      setSectionError('Stale timeout must be between 5 and 300 seconds.');
+      return;
+    }
 
     const patch = {
+      simulator_sync_enabled: !!sysForm.simulator_sync_enabled,
       telemetry_ingest_enabled: !!sysForm.telemetry_ingest_enabled,
       sync_mission_coverage: !!sysForm.sync_mission_coverage,
     };
     if (isAdmin) {
       patch.simulator_adapter = sysForm.simulator_adapter;
       patch.simulator_bridge_url = bridgeUrl;
+      patch.simulator_poll_interval_sec = pollSec;
+      patch.simulator_stale_timeout_sec = staleSec;
     }
 
     setSavingSection('simulation');
@@ -597,11 +611,72 @@ export function SettingsPage() {
               onSubmit={handleSaveSimulation}
               className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-6 shadow-sm space-y-5"
             >
-              <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">Simulation & Telemetry Bridge</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Simulator-agnostic telemetry configuration compatible with external robotics bridges (Webots, Gazebo, or ROS 2).
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">Simulation & Telemetry Bridge</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Simulator-agnostic bridge configuration supporting Gazebo / ROS 2, Webots, or generic REST robotics telemetry.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!!actionLoading?.sim_sync}
+                  onClick={async () => {
+                    clearFeedback();
+                    try {
+                      const res = await triggerSimulatorSync();
+                      if (res?.connected) {
+                        setSectionSuccess(`Simulator synced (${res.status}).`);
+                      } else {
+                        setSectionError(res?.last_error || `Simulator status: ${res?.status || 'OFFLINE'}`);
+                      }
+                    } catch (err) {
+                      setSectionError(err.message || 'Failed to sync simulator.');
+                    }
+                  }}
+                  className="gap-1.5 text-xs"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${actionLoading?.sim_sync ? 'animate-spin' : ''}`} />
+                  {actionLoading?.sim_sync ? 'Syncing...' : 'Sync Now'}
+                </Button>
+              </div>
+
+              {/* Live Bridge Connection Card */}
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    Bridge Connection Status
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                      simulatorStatus?.status === 'CONNECTED'
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : simulatorStatus?.status === 'STALE' || simulatorStatus?.status === 'RECONNECTING'
+                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {simulatorStatus?.status || 'UNKNOWN'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-slate-500 dark:text-slate-400">
+                  <span>
+                    Target: {simulatorStatus?.base_url || sysForm.simulator_bridge_url}
+                  </span>
+                  {simulatorStatus?.telemetry?.frames_processed !== undefined && (
+                    <span className="tabular-nums">
+                      Frame #{simulatorStatus.telemetry.frames_processed} • Updated{' '}
+                      {simulatorStatus.last_remote_updated
+                        ? new Date(simulatorStatus.last_remote_updated).toLocaleTimeString()
+                        : '—'}
+                    </span>
+                  )}
+                </div>
+                {simulatorStatus?.last_error && (
+                  <p className="text-rose-500 pt-0.5">{simulatorStatus.last_error}</p>
+                )}
               </div>
 
               {!isCommander && (
@@ -622,8 +697,8 @@ export function SettingsPage() {
                     onChange={(e) => setSysForm({ ...sysForm, simulator_adapter: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white disabled:opacity-60 focus:outline-none focus:border-cyan-500"
                   >
-                    <option value="REST_BRIDGE">Generic REST Telemetry Bridge</option>
                     <option value="ROS2_GAZEBO">ROS 2 / Gazebo Bridge</option>
+                    <option value="REST_BRIDGE">Generic REST Telemetry Bridge</option>
                     <option value="WEBOTS">Webots External Bridge</option>
                     <option value="DISABLED">Disabled (Manual / Hardware Only)</option>
                   </select>
@@ -631,14 +706,44 @@ export function SettingsPage() {
 
                 <div>
                   <label className="text-slate-600 dark:text-slate-300 font-medium block mb-1.5">
-                    Bridge Endpoint URL {!isAdmin && <span className="text-slate-400">(Admin only)</span>}
+                    Remote Simulator Base URL {!isAdmin && <span className="text-slate-400">(Admin only)</span>}
                   </label>
                   <input
                     type="text"
                     disabled={!isAdmin}
                     value={sysForm.simulator_bridge_url}
                     onChange={(e) => setSysForm({ ...sysForm, simulator_bridge_url: e.target.value })}
-                    placeholder="http://localhost:8000/api/v1 or ws://localhost:9090"
+                    placeholder="http://localhost:9000 or http://<tailscale-ip>:8000"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white disabled:opacity-60 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-slate-600 dark:text-slate-300 font-medium block mb-1.5">
+                    Backend Poll Interval (sec) {!isAdmin && <span className="text-slate-400">(Admin only)</span>}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="60"
+                    disabled={!isAdmin}
+                    value={sysForm.simulator_poll_interval_sec ?? 3}
+                    onChange={(e) => setSysForm({ ...sysForm, simulator_poll_interval_sec: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white disabled:opacity-60 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-slate-600 dark:text-slate-300 font-medium block mb-1.5">
+                    Stale Data Timeout (sec) {!isAdmin && <span className="text-slate-400">(Admin only)</span>}
+                  </label>
+                  <input
+                    type="number"
+                    min="5"
+                    max="300"
+                    disabled={!isAdmin}
+                    value={sysForm.simulator_stale_timeout_sec ?? 15}
+                    onChange={(e) => setSysForm({ ...sysForm, simulator_stale_timeout_sec: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white disabled:opacity-60 focus:outline-none focus:border-cyan-500"
                   />
                 </div>
@@ -647,9 +752,25 @@ export function SettingsPage() {
               <div className="space-y-3 text-xs">
                 <label className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 flex items-center justify-between cursor-pointer">
                   <div>
+                    <div className="font-semibold text-slate-900 dark:text-white">Auto-Sync Remote Bridge</div>
+                    <div className="text-slate-500 dark:text-slate-400 mt-0.5">
+                      Continuously fetch /status.json and /latest_detection.jpg via backend service
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    disabled={!isCommander}
+                    checked={!!sysForm.simulator_sync_enabled}
+                    onChange={(e) => setSysForm({ ...sysForm, simulator_sync_enabled: e.target.checked })}
+                    className="w-4 h-4 accent-cyan-500 rounded disabled:opacity-50"
+                  />
+                </label>
+
+                <label className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 flex items-center justify-between cursor-pointer">
+                  <div>
                     <div className="font-semibold text-slate-900 dark:text-white">Enable Telemetry Ingestion</div>
                     <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                      Accept live pose, battery, and coverage updates on the robot telemetry API
+                      Accept live pose, battery, and coverage updates in backend storage
                     </div>
                   </div>
                   <input
@@ -665,7 +786,7 @@ export function SettingsPage() {
                   <div>
                     <div className="font-semibold text-slate-900 dark:text-white">Auto-Sync Mission Coverage</div>
                     <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                      Automatically update assigned mission explored area from incoming robot telemetry
+                      Automatically update assigned mission explored area when robots report coverage
                     </div>
                   </div>
                   <input
@@ -682,14 +803,14 @@ export function SettingsPage() {
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                     <Info className="w-3.5 h-3.5 text-cyan-500" />
-                    Direct Simulator World Control & ROS 2 Streaming
+                    Direct World Controls & Bidirectional ROS 2 Commands
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[11px] font-medium">
                     Not Supported
                   </span>
                 </div>
                 <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Starting, pausing, or resetting simulator worlds (Webots or Gazebo) from the browser and native ROS 2 topic streaming are not handled in the web server. External simulators communicate exclusively through the REST telemetry ingest API.
+                  Starting, pausing, or resetting the remote Gazebo simulation or sending ROS 2 velocity commands from the browser is not supported by the read-only monitoring endpoints (/status.json and /latest_detection.jpg).
                 </p>
               </div>
 
@@ -1110,10 +1231,24 @@ export function SettingsPage() {
                         : 'Offline'}
                     </span>
                   </div>
+                  <div className="p-3.5 flex justify-between items-center gap-3">
+                    <span className="text-slate-500 dark:text-slate-400">Simulation Bridge</span>
+                    <span
+                      className={`font-semibold text-right ${
+                        healthData.simulator_connected
+                          ? 'text-emerald-500'
+                          : healthData.simulator_status === 'STALE' || healthData.simulator_status === 'RECONNECTING'
+                          ? 'text-amber-500'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {healthData.simulator_status} ({healthData.simulator_adapter})
+                    </span>
+                  </div>
                   <div className="p-3.5 flex justify-between items-center">
-                    <span className="text-slate-500 dark:text-slate-400">Simulator Adapter</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">
-                      {healthData.simulator_adapter} • Ingest {healthData.telemetry_ingest_enabled ? 'Enabled' : 'Disabled'}
+                    <span className="text-slate-500 dark:text-slate-400">Simulator Endpoint</span>
+                    <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                      {healthData.simulator_bridge_url || '—'}
                     </span>
                   </div>
                   <div className="p-3.5 flex justify-between items-center">

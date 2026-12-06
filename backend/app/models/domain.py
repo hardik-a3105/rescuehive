@@ -142,6 +142,10 @@ class Robot(Base):
     x = Column(Float, nullable=True, default=0.0)
     y = Column(Float, nullable=True, default=0.0)
     z = Column(Float, nullable=True, default=0.0)
+    yaw = Column(Float, nullable=True)
+    front_obstacle_m = Column(Float, nullable=True)
+    sim_state = Column(String(100), nullable=True)
+    frames_processed = Column(Integer, nullable=True)
     explored_area = Column(Float, nullable=True, default=0.0)
     signal_strength = Column(Float, nullable=True)
     speed = Column(Float, nullable=True)
@@ -183,6 +187,8 @@ class Detection(Base):
     analysis_source = Column(String(100), nullable=True, default="ROBOT_TELEMETRY")
     model_name = Column(String(100), nullable=True)
     review_priority = Column(String(50), nullable=True)
+    source_timestamp = Column(DateTime(timezone=True), nullable=True)
+    source_frame = Column(Integer, nullable=True)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
 
     # Relationships
@@ -242,7 +248,10 @@ class SystemSettings(Base):
 
     # Simulation (Simulator-agnostic adapter boundary)
     simulator_adapter = Column(String(50), nullable=False, default="REST_BRIDGE")
-    simulator_bridge_url = Column(String(500), nullable=False, default="http://localhost:8000/api/v1")
+    simulator_bridge_url = Column(String(500), nullable=False, default="http://localhost:9000")
+    simulator_poll_interval_sec = Column(Integer, nullable=False, default=3)
+    simulator_stale_timeout_sec = Column(Integer, nullable=False, default=15)
+    simulator_sync_enabled = Column(Boolean, nullable=False, default=True)
     telemetry_ingest_enabled = Column(Boolean, nullable=False, default=True)
     sync_mission_coverage = Column(Boolean, nullable=False, default=True)
 
@@ -259,3 +268,19 @@ class SystemSettings(Base):
     ai_min_confidence = Column(Float, nullable=False, default=0.3)
 
     updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+# ─── Robot Pose & Sensed Obstacle History ─────────────────────────────
+class RobotPoseHistory(Base):
+    __tablename__ = "robot_pose_history"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    robot_id = Column(UUID(as_uuid=True), ForeignKey("robots.id"), nullable=False, index=True)
+    mission_id = Column(UUID(as_uuid=True), ForeignKey("missions.id"), nullable=True)
+    x = Column(Float, nullable=False)
+    y = Column(Float, nullable=False)
+    yaw = Column(Float, nullable=True)
+    front_obstacle_m = Column(Float, nullable=True)
+    obstacle_x = Column(Float, nullable=True)
+    obstacle_y = Column(Float, nullable=True)
+    recorded_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)

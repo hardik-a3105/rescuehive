@@ -4,6 +4,7 @@ import { useMission } from '../context/MissionContext';
 import { PageHeader } from '../components/common/PageHeader';
 import { DetectionTable } from '../components/common/DetectionTable';
 import { ImageAnalysisSection } from '../components/common/ImageAnalysisSection';
+import { LiveDetectionFeed } from '../components/common/LiveDetectionFeed';
 import { EmptyState } from '../components/common/EmptyState';
 import { LoadingState } from '../components/common/LoadingState';
 import { ErrorState } from '../components/common/ErrorState';
@@ -14,12 +15,14 @@ export function DetectionsPage() {
     detections,
     robots,
     missions,
+    simulatorStatus,
     loading,
     actionLoading,
     errors,
     updateDetectionStatus,
     fetchDetections,
     fetchDashboard,
+    triggerSimulatorSync,
   } = useMission();
 
   const [selectedType, setSelectedType] = useState('ALL');
@@ -83,6 +86,12 @@ export function DetectionsPage() {
             Refresh
           </Button>
         }
+      />
+
+      <LiveDetectionFeed
+        simulatorStatus={simulatorStatus}
+        onSync={triggerSimulatorSync}
+        syncing={!!actionLoading?.sim_sync}
       />
 
       <ImageAnalysisSection

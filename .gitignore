@@ -60,6 +60,7 @@ lerna-debug.log*
 uploads/
 */uploads/
 !*/uploads/.gitkeep
+backend/uploads/sim_evidence/
 
 # AI / ML Large Weights & Checkpoints (Place in cloud storage or models registry)
 ai/models/*.pt

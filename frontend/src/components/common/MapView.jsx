@@ -11,6 +11,7 @@ import { Button } from '../ui/Button';
 export function MapView({
   robots = [],
   detections = [],
+  simulatorStatus = null,
   onSelectRobot,
   selectedRobotId,
   onConfirmDetection,
@@ -25,6 +26,7 @@ export function MapView({
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
 
   const [showPaths, setShowPaths] = useState(true);
+  const [showObstacles, setShowObstacles] = useState(true);
   const [showVictims, setShowVictims] = useState(true);
   const [showHazards, setShowHazards] = useState(true);
 
@@ -35,6 +37,9 @@ export function MapView({
   const mapHeight = 520;
   const centerX = mapWidth / 2;
   const centerY = mapHeight / 2;
+
+  const trailPoints = simulatorStatus?.trail || [];
+  const obstaclePoints = simulatorStatus?.obstacles || [];
 
   const { baseScale } = useMemo(() => {
     const allX = [0];
@@ -47,6 +52,16 @@ export function MapView({
       allY.push(py);
     });
 
+    trailPoints.forEach((pt) => {
+      allX.push(pt.x);
+      allY.push(pt.y);
+    });
+
+    obstaclePoints.forEach((ob) => {
+      allX.push(ob.x);
+      allY.push(ob.y);
+    });
+
     detections
       .filter((d) => typeof d.x === 'number' && typeof d.y === 'number')
       .forEach((d) => {
@@ -54,12 +69,12 @@ export function MapView({
         allY.push(d.y);
       });
 
-    const maxAbsX = Math.max(18, ...allX.map(Math.abs));
-    const maxAbsY = Math.max(12, ...allY.map(Math.abs));
+    const maxAbsX = Math.max(8, ...allX.map(Math.abs));
+    const maxAbsY = Math.max(6, ...allY.map(Math.abs));
     const scale = Math.min((mapWidth * 0.38) / maxAbsX, (mapHeight * 0.38) / maxAbsY);
 
-    return { baseScale: Math.max(10, Math.min(26, scale)) };
-  }, [robots, detections]);
+    return { baseScale: Math.max(12, Math.min(48, scale)) };
+  }, [robots, detections, trailPoints, obstaclePoints]);
 
   const effectiveScale = baseScale * zoom;
 
@@ -81,8 +96,8 @@ export function MapView({
       const svgX = ((e.clientX - rect.left) / rect.width) * mapWidth;
       const svgY = ((e.clientY - rect.top) / rect.height) * mapHeight;
       setCursorWorld({
-        x: Number(toWorldX(svgX).toFixed(1)),
-        y: Number(toWorldY(svgY).toFixed(1)),
+        x: Number(toWorldX(svgX).toFixed(2)),
+        y: Number(toWorldY(svgY).toFixed(2)),
       });
     }
 
@@ -113,13 +128,16 @@ export function MapView({
   }, [selectedRobotId]);
 
   const getRobotColor = (robot, idx) => {
+    if (robot.robot_id === simulatorStatus?.robot_id) {
+      return { stroke: '#06b6d4', bg: 'rgba(6, 182, 212, 0.18)', text: '#38bdf8' };
+    }
     const isUAV =
       robot.robot_type === 'UAV' ||
       (robot.name && robot.name.toLowerCase().includes('uav')) ||
       (robot.type && robot.type.includes('UAV')) ||
       (robot.name && robot.name.toLowerCase().includes('hawk'));
     if (isUAV) return { stroke: '#a855f7', bg: 'rgba(168, 85, 247, 0.16)', text: '#c084fc' };
-    if (idx === 0 || robot.name?.includes('Alpha')) return { stroke: '#06b6d4', bg: 'rgba(6, 182, 212, 0.16)', text: '#38bdf8' };
+    if (idx === 0 || robot.name?.includes('Alpha')) return { stroke: '#0ea5e9', bg: 'rgba(14, 165, 233, 0.16)', text: '#38bdf8' };
     return { stroke: '#10b981', bg: 'rgba(16, 185, 129, 0.16)', text: '#34d399' };
   };
 
@@ -143,13 +161,37 @@ export function MapView({
     (d) => d.type === 'Emergency Exit' || d.detection_type === 'EMERGENCY_EXIT'
   );
 
+  const simStatusLabel = simulatorStatus?.status || 'OFFLINE';
+  const simBadgeClass =
+    simStatusLabel === 'CONNECTED'
+      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+      : simStatusLabel === 'STALE' || simStatusLabel === 'RECONNECTING'
+      ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+      : 'bg-slate-800 text-slate-400 border-slate-700';
+
+  const trailPolylinePoints = trailPoints
+    .map((pt) => `${toScreenX(pt.x)},${toScreenY(pt.y)}`)
+    .join(' ');
+
   return (
     <div className="relative rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#060a14] overflow-hidden shadow-lg flex flex-col select-none">
       {/* Top Control Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-slate-900/95 border-b border-slate-800 text-xs z-10">
-        <div className="flex items-center gap-2 text-slate-200 font-semibold">
-          <MapPin className="w-4 h-4 text-cyan-400" />
-          <span>Area Map</span>
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2 text-slate-200 font-semibold">
+            <MapPin className="w-4 h-4 text-cyan-400" />
+            <span>Disaster Zone Map</span>
+          </div>
+
+          {simulatorStatus && (
+            <span className={`px-2 py-0.5 rounded-full border text-[11px] font-medium ${simBadgeClass}`}>
+              Bridge: {simStatusLabel}
+              {simulatorStatus.telemetry?.front_obstacle_m !== undefined &&
+              simulatorStatus.telemetry?.front_obstacle_m !== null
+                ? ` • Front Obstacle: ${simulatorStatus.telemetry.front_obstacle_m.toFixed(2)}m`
+                : ''}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center flex-wrap gap-2">
@@ -161,7 +203,16 @@ export function MapView({
                 showPaths ? 'bg-cyan-500/20 text-cyan-300 font-medium' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              Paths
+              Trails
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowObstacles(!showObstacles)}
+              className={`px-2.5 py-1 rounded text-xs transition-colors ${
+                showObstacles ? 'bg-orange-500/20 text-orange-300 font-medium' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Obstacles ({obstaclePoints.length})
             </button>
             <button
               type="button"
@@ -186,7 +237,7 @@ export function MapView({
           <div className="flex items-center border border-slate-800 rounded-lg bg-slate-950">
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(z + 0.25, 2.5))}
+              onClick={() => setZoom((z) => Math.min(z + 0.25, 3))}
               className="p-1.5 hover:text-cyan-400 text-slate-400"
               title="Zoom In"
             >
@@ -195,7 +246,7 @@ export function MapView({
             <span className="px-2 text-xs text-slate-400 tabular-nums">{Math.round(zoom * 100)}%</span>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(z - 0.25, 0.6))}
+              onClick={() => setZoom((z) => Math.max(z - 0.25, 0.5))}
               className="p-1.5 hover:text-cyan-400 text-slate-400"
               title="Zoom Out"
             >
@@ -223,7 +274,7 @@ export function MapView({
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
-        className={`relative w-full overflow-hidden bg-[#050914] aspect-[16/9] min-h-[420px] max-h-[580px] flex items-center justify-center ${
+        className={`relative w-full overflow-hidden bg-[#050914] aspect-[16/9] min-h-[430px] max-h-[600px] flex items-center justify-center ${
           isDragging ? 'cursor-grabbing' : 'cursor-grab'
         }`}
       >
@@ -231,30 +282,30 @@ export function MapView({
           <defs>
             <pattern
               id="fineGrid"
-              width={2 * effectiveScale}
-              height={2 * effectiveScale}
+              width={effectiveScale}
+              height={effectiveScale}
               patternUnits="userSpaceOnUse"
               x={centerX + pan.x}
               y={centerY + pan.y}
             >
               <path
-                d={`M ${2 * effectiveScale} 0 L 0 0 0 ${2 * effectiveScale}`}
+                d={`M ${effectiveScale} 0 L 0 0 0 ${effectiveScale}`}
                 fill="none"
-                stroke="rgba(56, 189, 248, 0.05)"
+                stroke="rgba(56, 189, 248, 0.04)"
                 strokeWidth="1"
               />
             </pattern>
 
             <pattern
               id="majorGrid"
-              width={10 * effectiveScale}
-              height={10 * effectiveScale}
+              width={5 * effectiveScale}
+              height={5 * effectiveScale}
               patternUnits="userSpaceOnUse"
               x={centerX + pan.x}
               y={centerY + pan.y}
             >
               <path
-                d={`M ${10 * effectiveScale} 0 L 0 0 0 ${10 * effectiveScale}`}
+                d={`M ${5 * effectiveScale} 0 L 0 0 0 ${5 * effectiveScale}`}
                 fill="none"
                 stroke="rgba(56, 189, 248, 0.11)"
                 strokeWidth="1.2"
@@ -266,57 +317,52 @@ export function MapView({
           <rect width={mapWidth} height={mapHeight} fill="url(#fineGrid)" />
           <rect width={mapWidth} height={mapHeight} fill="url(#majorGrid)" />
 
-          {/* Origin Axes */}
-          <line
-            x1={0}
-            y1={toScreenY(0)}
-            x2={mapWidth}
-            y2={toScreenY(0)}
-            stroke="rgba(56, 189, 248, 0.2)"
-            strokeWidth="1"
-          />
-          <line
-            x1={toScreenX(0)}
-            y1={0}
-            x2={toScreenX(0)}
-            y2={mapHeight}
-            stroke="rgba(56, 189, 248, 0.2)"
-            strokeWidth="1"
-          />
+          {/* Reference Origin Axes */}
+          <line x1={0} y1={toScreenY(0)} x2={mapWidth} y2={toScreenY(0)} stroke="rgba(56, 189, 248, 0.2)" strokeWidth="1" />
+          <line x1={toScreenX(0)} y1={0} x2={toScreenX(0)} y2={mapHeight} stroke="rgba(56, 189, 248, 0.2)" strokeWidth="1" />
 
-          {/* Subtle Cardinal Indicators */}
-          <text x={toScreenX(0)} y={18} textAnchor="middle" fill="rgba(148, 163, 184, 0.65)" fontSize="10" fontWeight="600">
-            N
-          </text>
-          <text x={toScreenX(0)} y={mapHeight - 10} textAnchor="middle" fill="rgba(148, 163, 184, 0.65)" fontSize="10" fontWeight="600">
-            S
-          </text>
-          <text x={mapWidth - 16} y={toScreenY(0) - 6} fill="rgba(148, 163, 184, 0.65)" fontSize="10" fontWeight="600">
-            E
-          </text>
-          <text x={12} y={toScreenY(0) - 6} fill="rgba(148, 163, 184, 0.65)" fontSize="10" fontWeight="600">
-            W
-          </text>
+          {/* Cardinal Indicators */}
+          <text x={toScreenX(0)} y={18} textAnchor="middle" fill="rgba(148, 163, 184, 0.65)" fontSize="10" fontWeight="600">N</text>
+          <text x={toScreenX(0)} y={mapHeight - 10} textAnchor="middle" fill="rgba(148, 163, 184, 0.65)" fontSize="10" fontWeight="600">S</text>
+          <text x={mapWidth - 16} y={toScreenY(0) - 6} fill="rgba(148, 163, 184, 0.65)" fontSize="10" fontWeight="600">E</text>
+          <text x={12} y={toScreenY(0) - 6} fill="rgba(148, 163, 184, 0.65)" fontSize="10" fontWeight="600">W</text>
 
-          {/* Staging Origin (0, 0) */}
+          {/* World Origin (0, 0) */}
           <g>
-            <circle cx={toScreenX(0)} cy={toScreenY(0)} r={7} fill="#090d18" stroke="#06b6d4" strokeWidth="2" />
-            <circle cx={toScreenX(0)} cy={toScreenY(0)} r={2.5} fill="#06b6d4" />
-            <text
-              x={toScreenX(0)}
-              y={toScreenY(0) + 18}
-              textAnchor="middle"
-              fill="#94a3b8"
-              fontSize="9"
-              fontWeight="600"
-            >
+            <circle cx={toScreenX(0)} cy={toScreenY(0)} r={6} fill="#090d18" stroke="#06b6d4" strokeWidth="1.8" />
+            <circle cx={toScreenX(0)} cy={toScreenY(0)} r={2} fill="#06b6d4" />
+            <text x={toScreenX(0)} y={toScreenY(0) + 17} textAnchor="middle" fill="#94a3b8" fontSize="9" fontWeight="600">
               Origin (0, 0)
             </text>
           </g>
 
-          {/* Robot Displacement Vectors */}
+          {/* Real Gazebo Robot Movement Trail (from robot_pose_history) */}
+          {showPaths && trailPoints.length > 1 && (
+            <g>
+              <polyline
+                fill="none"
+                stroke="#06b6d4"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                points={trailPolylinePoints}
+                opacity="0.8"
+              />
+              <circle
+                cx={toScreenX(trailPoints[0].x)}
+                cy={toScreenY(trailPoints[0].y)}
+                r={3.5}
+                fill="#06b6d4"
+                stroke="#050914"
+                strokeWidth="1"
+              />
+            </g>
+          )}
+
+          {/* Non-simulator robot straight displacement line if moved */}
           {showPaths &&
             robots.map((robot, idx) => {
+              if (robot.robot_id === simulatorStatus?.robot_id) return null;
               const rx = typeof robot.position?.x === 'number' ? robot.position.x : (robot.x ?? 0);
               const ry = typeof robot.position?.y === 'number' ? robot.position.y : (robot.y ?? 0);
               const isOffline = robot.status === 'OFFLINE' || robot.connection_status === 'DISCONNECTED';
@@ -324,7 +370,6 @@ export function MapView({
                 return null;
               }
               const style = getRobotColor(robot, idx);
-
               return (
                 <line
                   key={`trail-${robot.id}`}
@@ -333,10 +378,71 @@ export function MapView({
                   x2={toScreenX(rx)}
                   y2={toScreenY(ry)}
                   stroke={style.stroke}
-                  strokeWidth="1.8"
-                  strokeDasharray="5 3"
-                  opacity="0.6"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 3"
+                  opacity="0.5"
                 />
+              );
+            })}
+
+          {/* Real Historical Sensed Obstacle Readings */}
+          {showObstacles &&
+            obstaclePoints.map((ob, idx) => (
+              <circle
+                key={`obs-hist-${idx}`}
+                cx={toScreenX(ob.x)}
+                cy={toScreenY(ob.y)}
+                r={3}
+                fill={ob.distance_m < 1.0 ? 'rgba(244, 63, 94, 0.7)' : 'rgba(251, 146, 60, 0.65)'}
+              />
+            ))}
+
+          {/* Live Front Obstacle Range Ray from Robot Pose & Yaw */}
+          {showObstacles &&
+            robots.map((robot) => {
+              if (typeof robot.front_obstacle_m !== 'number' || robot.front_obstacle_m <= 0) return null;
+              const rx = typeof robot.position?.x === 'number' ? robot.position.x : (robot.x ?? 0);
+              const ry = typeof robot.position?.y === 'number' ? robot.position.y : (robot.y ?? 0);
+              const yaw = typeof robot.yaw === 'number' ? robot.yaw : 0;
+              const dist = Math.min(robot.front_obstacle_m, 15);
+              const ox = rx + Math.cos(yaw) * dist;
+              const oy = ry + Math.sin(yaw) * dist;
+              const sx1 = toScreenX(rx);
+              const sy1 = toScreenY(ry);
+              const sx2 = toScreenX(ox);
+              const sy2 = toScreenY(oy);
+              const isClose = dist < 1.0;
+              const obsColor = isClose ? '#f43f5e' : '#fb923c';
+
+              // Perpendicular obstacle bar
+              const px = -Math.sin(yaw) * 10;
+              const py = -Math.cos(yaw) * 10;
+
+              return (
+                <g key={`live-obs-${robot.id}`}>
+                  <line
+                    x1={sx1}
+                    y1={sy1}
+                    x2={sx2}
+                    y2={sy2}
+                    stroke={obsColor}
+                    strokeWidth="1.5"
+                    strokeDasharray="3 3"
+                  />
+                  <line
+                    x1={sx2 - px}
+                    y1={sy2 - py}
+                    x2={sx2 + px}
+                    y2={sy2 + py}
+                    stroke={obsColor}
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  />
+                  <rect x={sx2 + 6} y={sy2 - 14} width={44} height={15} rx={3} fill="#0a0f1d" stroke={obsColor} strokeWidth="0.8" />
+                  <text x={sx2 + 28} y={sy2 - 3.5} textAnchor="middle" fill={obsColor} fontSize="8.5" fontWeight="600">
+                    {dist.toFixed(2)}m
+                  </text>
+                </g>
               );
             })}
 
@@ -348,11 +454,7 @@ export function MapView({
             const sy = toScreenY(ey);
 
             return (
-              <g
-                key={`exit-${exit.id}`}
-                className="cursor-pointer"
-                onClick={() => setActiveItem(exit)}
-              >
+              <g key={`exit-${exit.id}`} className="cursor-pointer" onClick={() => setActiveItem(exit)}>
                 <rect x={sx - 7} y={sy - 7} width={14} height={14} rx={3} fill="#10b981" stroke="#ffffff" strokeWidth="1.5" />
                 <text x={sx} y={sy - 12} textAnchor="middle" fill="#6ee7b7" fontSize="9" fontWeight="600">
                   Exit
@@ -371,38 +473,11 @@ export function MapView({
               const isFire = hazard.type === 'Fire' || hazard.detection_type === 'FIRE';
 
               return (
-                <g
-                  key={`hazard-${hazard.id}`}
-                  className="cursor-pointer"
-                  onClick={() => setActiveItem(hazard)}
-                >
-                  <circle cx={sx} cy={sy} r={12} fill={isFire ? 'rgba(239, 68, 68, 0.2)' : 'rgba(245, 158, 11, 0.2)'} />
-                  <circle
-                    cx={sx}
-                    cy={sy}
-                    r={6.5}
-                    fill={isFire ? '#ef4444' : '#f59e0b'}
-                    stroke="#ffffff"
-                    strokeWidth="1.5"
-                  />
-                  <rect
-                    x={sx - 34}
-                    y={sy - 23}
-                    width={68}
-                    height={15}
-                    rx={4}
-                    fill="#0a0f1d"
-                    stroke={isFire ? '#f87171' : '#fbbf24'}
-                    strokeWidth="0.8"
-                  />
-                  <text
-                    x={sx}
-                    y={sy - 12}
-                    textAnchor="middle"
-                    fill={isFire ? '#fca5a5' : '#fcd34d'}
-                    fontSize="8.5"
-                    fontWeight="600"
-                  >
+                <g key={`hazard-${hazard.id}`} className="cursor-pointer" onClick={() => setActiveItem(hazard)}>
+                  <circle cx={sx} cy={sy} r={11} fill={isFire ? 'rgba(239, 68, 68, 0.2)' : 'rgba(245, 158, 11, 0.2)'} />
+                  <circle cx={sx} cy={sy} r={6} fill={isFire ? '#ef4444' : '#f59e0b'} stroke="#ffffff" strokeWidth="1.5" />
+                  <rect x={sx - 34} y={sy - 22} width={68} height={15} rx={4} fill="#0a0f1d" stroke={isFire ? '#f87171' : '#fbbf24'} strokeWidth="0.8" />
+                  <text x={sx} y={sy - 11.5} textAnchor="middle" fill={isFire ? '#fca5a5' : '#fcd34d'} fontSize="8.5" fontWeight="600">
                     {hazard.type || 'Hazard'}
                   </text>
                 </g>
@@ -416,41 +491,21 @@ export function MapView({
               const vy = typeof victim.location?.y === 'number' ? victim.location.y : (victim.y ?? 0);
               const sx = toScreenX(vx);
               const sy = toScreenY(vy);
-              const confPercent = Math.round((victim.confidence ?? 0.85) * 100);
+              const confPercent = Math.round((victim.confidence ?? 0) * 100);
 
               return (
-                <g
-                  key={`victim-${victim.id}`}
-                  className="cursor-pointer"
-                  onClick={() => setActiveItem(victim)}
-                >
+                <g key={`victim-${victim.id}`} className="cursor-pointer" onClick={() => setActiveItem(victim)}>
                   <circle cx={sx} cy={sy} r={12} fill="rgba(244, 63, 94, 0.25)" />
-                  <circle cx={sx} cy={sy} r={7} fill="#f43f5e" stroke="#ffffff" strokeWidth="1.8" />
-                  <rect
-                    x={sx - 40}
-                    y={sy - 24}
-                    width={80}
-                    height={15}
-                    rx={4}
-                    fill="#0d111e"
-                    stroke="#f43f5e"
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={sx}
-                    y={sy - 13}
-                    textAnchor="middle"
-                    fill="#fda4af"
-                    fontSize="8.5"
-                    fontWeight="600"
-                  >
+                  <circle cx={sx} cy={sy} r={6.5} fill="#f43f5e" stroke="#ffffff" strokeWidth="1.8" />
+                  <rect x={sx - 40} y={sy - 24} width={80} height={15} rx={4} fill="#0d111e" stroke="#f43f5e" strokeWidth="1" />
+                  <text x={sx} y={sy - 13} textAnchor="middle" fill="#fda4af" fontSize="8.5" fontWeight="600">
                     Victim ({confPercent}%)
                   </text>
                 </g>
               );
             })}
 
-          {/* Robots */}
+          {/* Robots + Orientation Cones */}
           {robots.map((robot, idx) => {
             const rx = typeof robot.position?.x === 'number' ? robot.position.x : (robot.x ?? 0);
             const ry = typeof robot.position?.y === 'number' ? robot.position.y : (robot.y ?? 0);
@@ -469,6 +524,9 @@ export function MapView({
               ? '#f59e0b'
               : '#38bdf8';
 
+            const hasYaw = typeof robot.yaw === 'number';
+            const svgAngleDeg = hasYaw ? (-robot.yaw * 180) / Math.PI : 0;
+
             return (
               <g
                 key={`robot-${robot.id}`}
@@ -478,67 +536,55 @@ export function MapView({
                   if (onSelectRobot) onSelectRobot(robot.id);
                 }}
               >
-                {isSelected && (
-                  <circle
-                    cx={sx}
-                    cy={sy}
-                    r={22}
-                    fill="none"
-                    stroke="#38bdf8"
-                    strokeWidth="2"
-                  />
+                {isSelected && <circle cx={sx} cy={sy} r={22} fill="none" stroke="#38bdf8" strokeWidth="2" />}
+
+                {/* Orientation / Heading FOV cone & pointer when yaw is reported */}
+                {hasYaw && !isOffline && (
+                  <g transform={`translate(${sx}, ${sy}) rotate(${svgAngleDeg})`}>
+                    <polygon points="0,0 38,-14 38,14" fill="rgba(6, 182, 212, 0.16)" />
+                    <polygon points="15,0 7,-4.5 7,4.5" fill={style.stroke} />
+                  </g>
                 )}
 
-                <circle cx={sx} cy={sy} r={16} fill={style.bg} />
-                <circle
-                  cx={sx}
-                  cy={sy}
-                  r={10}
-                  fill="#090d18"
-                  stroke={isSelected ? '#38bdf8' : style.stroke}
-                  strokeWidth="2"
-                />
+                <circle cx={sx} cy={sy} r={15} fill={style.bg} />
+                <circle cx={sx} cy={sy} r={10} fill="#090d18" stroke={isSelected ? '#38bdf8' : style.stroke} strokeWidth="2" />
                 <circle cx={sx} cy={sy} r={4.5} fill={statusDotColor} />
 
-                <rect
-                  x={sx - 50}
-                  y={sy + 14}
-                  width={100}
-                  height={22}
-                  rx={4}
-                  fill="#070c18"
-                  stroke={isSelected ? '#38bdf8' : '#334155'}
-                  strokeWidth="1"
-                />
-                <text
-                  x={sx}
-                  y={sy + 25}
-                  textAnchor="middle"
-                  fill="#e2e8f0"
-                  fontSize="9"
-                  fontWeight="600"
-                >
+                <rect x={sx - 54} y={sy + 14} width={108} height={22} rx={4} fill="#070c18" stroke={isSelected ? '#38bdf8' : '#334155'} strokeWidth="1" />
+                <text x={sx} y={sy + 25} textAnchor="middle" fill="#e2e8f0" fontSize="9" fontWeight="600">
                   {robot.name || robot.robot_id}
                 </text>
-                <text
-                  x={sx}
-                  y={sy + 33}
-                  textAnchor="middle"
-                  fill={style.text}
-                  fontSize="7.5"
-                >
-                  ({rx.toFixed(1)}, {ry.toFixed(1)}) • {robot.battery !== null && robot.battery !== undefined ? `${robot.battery}%` : '—'}
+                <text x={sx} y={sy + 33} textAnchor="middle" fill={style.text} fontSize="7.5">
+                  ({rx.toFixed(2)}, {ry.toFixed(2)}){robot.battery !== null && robot.battery !== undefined ? ` • ${robot.battery}%` : ''}
                 </text>
               </g>
             );
           })}
+
+          {/* Scale Bar (Bottom-Right) */}
+          <g transform={`translate(${mapWidth - 115}, ${mapHeight - 28})`}>
+            <line x1={0} y1={10} x2={2 * effectiveScale} y2={10} stroke="#94a3b8" strokeWidth="2" />
+            <line x1={0} y1={6} x2={0} y2={14} stroke="#94a3b8" strokeWidth="1.5" />
+            <line x1={2 * effectiveScale} y1={6} x2={2 * effectiveScale} y2={14} stroke="#94a3b8" strokeWidth="1.5" />
+            <text x={effectiveScale} y={5} textAnchor="middle" fill="#94a3b8" fontSize="9" fontWeight="600">
+              2m
+            </text>
+          </g>
         </svg>
 
-        {/* Compact Legend */}
+        {/* Map Legend */}
         <div className="absolute bottom-3 left-3 bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 text-[11px] space-y-1 hidden sm:block shadow-lg">
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-            <span className="text-slate-300">Active Robot</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
+            <span className="text-slate-300">Robot &amp; Heading</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-3 h-0.5 bg-cyan-400" />
+            <span className="text-slate-300">Recorded Trail</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-orange-400" />
+            <span className="text-slate-300">Sensed Obstacle</span>
           </div>
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
@@ -554,11 +600,9 @@ export function MapView({
         {activeItem && (
           <div className="absolute top-4 right-4 w-72 bg-slate-900/95 border border-slate-700 rounded-2xl p-4 shadow-xl text-xs z-20 space-y-3">
             <div className="flex items-start justify-between border-b border-slate-800 pb-2">
-              <div>
-                <h4 className="font-semibold text-white text-sm">
-                  {activeItem.name || `${activeItem.type} Detection`}
-                </h4>
-              </div>
+              <h4 className="font-semibold text-white text-sm">
+                {activeItem.name || `${activeItem.type} Detection`}
+              </h4>
               <button
                 type="button"
                 onClick={() => setActiveItem(null)}
@@ -576,10 +620,35 @@ export function MapView({
                 </div>
               )}
 
+              {activeItem.sim_state && (
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Sim State</span>
+                  <span className="font-medium text-cyan-400">{activeItem.sim_state}</span>
+                </div>
+              )}
+
               {activeItem.battery !== undefined && activeItem.battery !== null && (
                 <div className="flex justify-between">
                   <span className="text-slate-400">Battery</span>
                   <span className="font-semibold text-emerald-400 tabular-nums">{activeItem.battery}%</span>
+                </div>
+              )}
+
+              {typeof activeItem.yaw === 'number' && (
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Orientation (Yaw)</span>
+                  <span className="text-slate-200 font-medium tabular-nums">
+                    {((activeItem.yaw * 180) / Math.PI).toFixed(1)}° ({activeItem.yaw.toFixed(2)} rad)
+                  </span>
+                </div>
+              )}
+
+              {typeof activeItem.front_obstacle_m === 'number' && (
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Front Obstacle</span>
+                  <span className="text-orange-400 font-semibold tabular-nums">
+                    {activeItem.front_obstacle_m.toFixed(2)} m
+                  </span>
                 </div>
               )}
 
@@ -658,7 +727,7 @@ export function MapView({
       </div>
 
       {/* Bottom Status Strip */}
-      <div className="px-4 py-2 bg-slate-900 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+      <div className="px-4 py-2 bg-slate-900 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
         <span className="text-cyan-400 tabular-nums">
           Cursor: ({cursorWorld.x}m, {cursorWorld.y}m)
         </span>
@@ -668,7 +737,9 @@ export function MapView({
               {unlocatedCount} unlocated detection{unlocatedCount > 1 ? 's' : ''} omitted
             </span>
           )}
-          <span className="hidden md:inline text-slate-500">Drag to pan • Click marker for details</span>
+          <span className="text-slate-500">
+            Reference Grid (SLAM occupancy map not provided by remote bridge)
+          </span>
         </div>
       </div>
     </div>

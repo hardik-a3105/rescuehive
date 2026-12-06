@@ -286,6 +286,24 @@ export function RobotsPage() {
                     {typeof inspectRobot.temperature === 'number' ? formatTemperature(inspectRobot.temperature) : '—'}
                   </span>
                 </div>
+
+                {typeof inspectRobot.yaw === 'number' && (
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-400 block">Orientation (Yaw)</span>
+                    <span className="text-slate-900 dark:text-slate-200 font-semibold mt-1 block tabular-nums">
+                      {((inspectRobot.yaw * 180) / Math.PI).toFixed(1)}° ({inspectRobot.yaw.toFixed(3)} rad)
+                    </span>
+                  </div>
+                )}
+
+                {typeof inspectRobot.front_obstacle_m === 'number' && (
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-400 block">Front Obstacle</span>
+                    <span className="text-orange-500 font-semibold mt-1 block tabular-nums">
+                      {inspectRobot.front_obstacle_m.toFixed(2)} m
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800">

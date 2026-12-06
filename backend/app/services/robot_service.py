@@ -6,7 +6,7 @@ from fastapi import HTTPException, status
 
 from app.models.domain import (
     Robot, RobotStatus, ConnectionStatus, Mission, Detection,
-    Alert, AlertSeverity, AlertStatus, MissionEvent,
+    Alert, AlertSeverity, AlertStatus, MissionEvent, RobotPoseHistory,
 )
 from app.services.settings_service import get_or_create_settings
 
@@ -238,6 +238,7 @@ def ingest_robot_telemetry(db: Session, robot_id: UUID, **kwargs) -> Robot:
 def delete_robot(db: Session, robot_id: UUID) -> None:
     """Remove a robot from the system cleanly."""
     robot = get_robot_by_id(db, robot_id)
+    db.query(RobotPoseHistory).filter(RobotPoseHistory.robot_id == robot_id).delete()
     db.query(Detection).filter(Detection.robot_id == robot_id).update({Detection.robot_id: None})
     db.query(Alert).filter(Alert.robot_id == robot_id).update({Alert.robot_id: None})
     db.query(MissionEvent).filter(MissionEvent.robot_id == robot_id).update({MissionEvent.robot_id: None})

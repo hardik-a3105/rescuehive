@@ -11,6 +11,9 @@ class SystemSettingsResponse(BaseModel):
 
     simulator_adapter: str
     simulator_bridge_url: str
+    simulator_poll_interval_sec: int
+    simulator_stale_timeout_sec: int
+    simulator_sync_enabled: bool
     telemetry_ingest_enabled: bool
     sync_mission_coverage: bool
 
@@ -30,6 +33,9 @@ class SystemSettingsResponse(BaseModel):
 class SystemSettingsUpdate(BaseModel):
     simulator_adapter: Optional[SimulatorAdapterType] = None
     simulator_bridge_url: Optional[str] = Field(None, min_length=5, max_length=500)
+    simulator_poll_interval_sec: Optional[int] = Field(None, ge=1, le=60)
+    simulator_stale_timeout_sec: Optional[int] = Field(None, ge=5, le=300)
+    simulator_sync_enabled: Optional[bool] = None
     telemetry_ingest_enabled: Optional[bool] = None
     sync_mission_coverage: Optional[bool] = None
 
@@ -85,6 +91,9 @@ class SystemHealthResponse(BaseModel):
     ollama_base_url: str
     ollama_installed_models: List[str] = Field(default_factory=list)
     simulator_adapter: str
+    simulator_status: str = "OFFLINE"
+    simulator_connected: bool = False
+    simulator_bridge_url: str = ""
     telemetry_ingest_enabled: bool
     robot_count: int
     online_robot_count: int

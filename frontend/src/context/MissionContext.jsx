@@ -3,6 +3,7 @@ import * as missionApi from '../services/api/missionApi.js';
 import * as robotApi from '../services/api/robotApi.js';
 import * as detectionApi from '../services/api/detectionApi.js';
 import * as alertApiService from '../services/api/alertApi.js';
+import * as simulatorApi from '../services/api/simulatorApi.js';
 import { getDashboardSummary } from '../services/api/dashboardApi.js';
 import { useAuth } from './AuthContext';
 import { useSettings } from './SettingsContext';
@@ -78,6 +79,7 @@ function normalizeDetection(d, robotMap = {}, missionMap = {}) {
   };
 
   const isVisionLLM = d.analysis_source === 'OLLAMA_VISION_LLM';
+  const isGazeboYolo = d.analysis_source === 'GAZEBO_YOLO';
   const posX = typeof d.x === 'number' ? d.x : null;
   const posY = typeof d.y === 'number' ? d.y : null;
   const hasCoordinates = posX !== null && posY !== null;
@@ -101,6 +103,8 @@ function normalizeDetection(d, robotMap = {}, missionMap = {}) {
 
   const sourceName = isVisionLLM
     ? 'AI Vision'
+    : isGazeboYolo
+    ? robot?.name || 'Gazebo YOLO'
     : robot?.name || (d.robot_id ? `Robot ${String(d.robot_id).slice(0, 8)}` : 'Robot Telemetry');
 
   const conf = typeof d.confidence === 'number' ? d.confidence : 0;
@@ -135,7 +139,11 @@ function normalizeDetection(d, robotMap = {}, missionMap = {}) {
       sector: locationSector,
     },
     imageUrl: resolvedImageUrl,
-    sensor: isVisionLLM ? `AI Vision (${d.model_name || 'gemma3:4b'})` : 'Robot Sensor',
+    sensor: isVisionLLM
+      ? `AI Vision (${d.model_name || 'gemma3:4b'})`
+      : isGazeboYolo
+      ? 'Gazebo Camera (YOLO)'
+      : 'Robot Sensor',
     details: detailsText,
     rawTimestamp: d.timestamp || null,
     timestamp: d.timestamp ? new Date(d.timestamp).toLocaleTimeString() : 'Unknown',
@@ -220,7 +228,7 @@ function normalizeMission(m, robotsList = []) {
 
 export function MissionProvider({ children }) {
   const { isAuthenticated } = useAuth();
-  const { settings, playAlertSound } = useSettings();
+  const { settings, systemSettings, playAlertSound } = useSettings();
 
   // ─── Data state ──────────────────────────────────────────────────
   const [robots, setRobots] = useState([]);
@@ -228,12 +236,14 @@ export function MissionProvider({ children }) {
   const [alerts, setAlerts] = useState([]);
   const [missions, setMissions] = useState([]);
   const [dashboardSummary, setDashboardSummary] = useState(null);
+  const [simulatorStatus, setSimulatorStatus] = useState(null);
   const [activeMissionId, setActiveMissionId] = useState(null);
   const [liveTickOffset, setLiveTickOffset] = useState(0);
 
   const robotsRef = useRef([]);
   const missionsRef = useRef([]);
   const seenAlertIdsRef = useRef(null);
+  const simFrameRef = useRef(null);
 
   const SEVERITY_RANK = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 
@@ -406,6 +416,35 @@ export function MissionProvider({ children }) {
     }
   }, [addNotification, settings?.minAlertSeverity]);
 
+  const fetchSimulatorStatus = useCallback(async () => {
+    try {
+      const data = await simulatorApi.getSimulatorStatus();
+      setSimulatorStatus(data);
+      const nextFrame = data?.telemetry?.frames_processed ?? null;
+      if (nextFrame !== null && simFrameRef.current !== null && nextFrame !== simFrameRef.current) {
+        await Promise.allSettled([fetchRobots(), fetchDetections(), fetchAlerts(), fetchDashboard()]);
+      }
+      if (nextFrame !== null) {
+        simFrameRef.current = nextFrame;
+      }
+      return data;
+    } catch {
+      return null;
+    }
+  }, [fetchRobots, fetchDetections, fetchAlerts, fetchDashboard]);
+
+  const triggerSimulatorSync = useCallback(async () => {
+    setActionLoading((prev) => ({ ...prev, sim_sync: true }));
+    try {
+      const data = await simulatorApi.syncSimulatorNow();
+      setSimulatorStatus(data);
+      await Promise.allSettled([fetchRobots(), fetchDetections(), fetchAlerts(), fetchDashboard()]);
+      return data;
+    } finally {
+      setActionLoading((prev) => ({ ...prev, sim_sync: false }));
+    }
+  }, [fetchRobots, fetchDetections, fetchAlerts, fetchDashboard]);
+
   const refreshAll = useCallback(async () => {
     const baseResults = await Promise.allSettled([
       fetchRobots(),
@@ -415,6 +454,7 @@ export function MissionProvider({ children }) {
     const detailResults = await Promise.allSettled([
       fetchDetections(),
       fetchAlerts(),
+      fetchSimulatorStatus(),
     ]);
     const allResults = [...baseResults, ...detailResults];
     const failed = allResults.filter((r) => r.status === 'rejected');
@@ -423,10 +463,11 @@ export function MissionProvider({ children }) {
       failedCount: failed.length,
       firstError: failed[0]?.reason || null,
     };
-  }, [fetchDashboard, fetchMissions, fetchRobots, fetchDetections, fetchAlerts]);
+  }, [fetchDashboard, fetchMissions, fetchRobots, fetchDetections, fetchAlerts, fetchSimulatorStatus]);
 
   // ─── Polling effect ──────────────────────────────────────────────
   const intervalRef = useRef(null);
+  const simIntervalRef = useRef(null);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -434,6 +475,8 @@ export function MissionProvider({ children }) {
       setDetections([]);
       setAlerts([]);
       setMissions([]);
+      setSimulatorStatus(null);
+      simFrameRef.current = null;
       robotsRef.current = [];
       missionsRef.current = [];
       setDashboardSummary(null);
@@ -452,6 +495,27 @@ export function MissionProvider({ children }) {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
   }, [isAuthenticated, refreshAll, settings?.refreshRate]);
+
+  // Fast live simulator status polling
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (!systemSettings?.simulator_sync_enabled || systemSettings?.simulator_adapter === 'DISABLED') return;
+
+    const simMs = Math.max(2, Number(systemSettings?.simulator_poll_interval_sec || 3)) * 1000;
+    simIntervalRef.current = setInterval(() => {
+      fetchSimulatorStatus();
+    }, simMs);
+
+    return () => {
+      if (simIntervalRef.current) clearInterval(simIntervalRef.current);
+    };
+  }, [
+    isAuthenticated,
+    fetchSimulatorStatus,
+    systemSettings?.simulator_sync_enabled,
+    systemSettings?.simulator_adapter,
+    systemSettings?.simulator_poll_interval_sec,
+  ]);
 
   // Live 1s clock tick while active sortie is running
   const hasActiveMission =
@@ -645,6 +709,7 @@ export function MissionProvider({ children }) {
         alerts,
         missions: liveMissions,
         dashboardSummary,
+        simulatorStatus,
         activeMission: liveActiveMission,
         activeMissionId,
         setActiveMissionId,
@@ -674,6 +739,8 @@ export function MissionProvider({ children }) {
         fetchRobots,
         fetchDetections,
         fetchAlerts,
+        fetchSimulatorStatus,
+        triggerSimulatorSync,
       }}
     >
       {children}

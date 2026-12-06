@@ -33,6 +33,10 @@ class RobotUpdate(BaseModel):
     x: Optional[float] = None
     y: Optional[float] = None
     z: Optional[float] = None
+    yaw: Optional[float] = None
+    front_obstacle_m: Optional[float] = Field(None, ge=0.0)
+    sim_state: Optional[str] = None
+    frames_processed: Optional[int] = Field(None, ge=0)
     explored_area: Optional[float] = Field(None, ge=0.0)
     signal_strength: Optional[float] = None
     speed: Optional[float] = Field(None, ge=0.0)
@@ -48,6 +52,10 @@ class RobotTelemetryUpdate(BaseModel):
     x: Optional[float] = None
     y: Optional[float] = None
     z: Optional[float] = None
+    yaw: Optional[float] = None
+    front_obstacle_m: Optional[float] = Field(None, ge=0.0)
+    sim_state: Optional[str] = None
+    frames_processed: Optional[int] = Field(None, ge=0)
     explored_area: Optional[float] = Field(None, ge=0.0)
     signal_strength: Optional[float] = None
     speed: Optional[float] = Field(None, ge=0.0)
@@ -68,6 +76,10 @@ class RobotResponse(BaseModel):
     x: Optional[float] = None
     y: Optional[float] = None
     z: Optional[float] = None
+    yaw: Optional[float] = None
+    front_obstacle_m: Optional[float] = None
+    sim_state: Optional[str] = None
+    frames_processed: Optional[int] = None
     explored_area: Optional[float] = 0.0
     signal_strength: Optional[float] = None
     speed: Optional[float] = None

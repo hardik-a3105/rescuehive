@@ -18,7 +18,10 @@ const DEFAULT_SETTINGS = {
 
 const DEFAULT_SYSTEM_SETTINGS = {
   simulator_adapter: 'REST_BRIDGE',
-  simulator_bridge_url: 'http://localhost:8000/api/v1',
+  simulator_bridge_url: 'http://localhost:9000',
+  simulator_poll_interval_sec: 3,
+  simulator_stale_timeout_sec: 15,
+  simulator_sync_enabled: true,
   telemetry_ingest_enabled: true,
   sync_mission_coverage: true,
   robot_heartbeat_timeout_sec: 120,

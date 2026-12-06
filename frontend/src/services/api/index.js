@@ -9,3 +9,4 @@ export * from './robotApi.js';
 export * from './detectionApi.js';
 export * from './alertApi.js';
 export * from './settingsApi.js';
+export * from './simulatorApi.js';

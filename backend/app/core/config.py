@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE_MB: int = 10
     UPLOAD_DIR: str = "uploads"
 
+    # Remote Simulator Bridge (Simulator-agnostic; e.g. Gazebo + ROS 2 + YOLO via Tailscale)
+    REMOTE_SIMULATOR_BASE_URL: str = "http://localhost:9000"
+    REMOTE_SIMULATOR_POLL_INTERVAL_SECONDS: int = 3
+    REMOTE_SIMULATOR_TIMEOUT_SECONDS: float = 4.0
+    REMOTE_SIMULATOR_STALE_SECONDS: int = 15
+    REMOTE_SIMULATOR_ROBOT_ID: str = "SIM-GAZEBO-1"
+    REMOTE_SIMULATOR_ROBOT_NAME: str = "Gazebo Rover 1"
+
     @property
     def cors_origins(self) -> List[str]:
         origins = [

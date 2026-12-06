@@ -109,6 +109,7 @@ Interactive Swagger documentation is available at `http://localhost:8000/docs`.
 - **Robots (`/robots`)**: `GET /robots`, `GET /robots/{id}`, `POST /robots`, `PUT /robots/{id}`, `DELETE /robots/{id}`, `POST /robots/{id}/telemetry`
 - **Detections (`/detections`)**: `GET /detections`, `GET /detections/{id}`, `POST /detections`, `PATCH /detections/{id}/confirm`, `PATCH /detections/{id}/dismiss`
 - **AI Vision (`/ai`)**: `GET /ai/status`, `POST /ai/analyze-image`
+- **Simulator Bridge (`/simulator`)**: `GET /simulator/status`, `POST /simulator/sync`, `GET /simulator/latest-image`
 - **Alerts (`/alerts`)**: `GET /alerts`, `PATCH /alerts/{id}/acknowledge`
 - **Settings & Diagnostics (`/settings`, `/health`)**: `GET /settings`, `PATCH /settings` (role-protected), `GET /settings/health`, `GET /health`
 
@@ -120,16 +121,15 @@ Interactive Swagger documentation is available at `http://localhost:8000/docs`.
 rescuehive/
 ├── frontend/
 │   ├── src/
-│   │   ├── components/       # UI primitives & common components (MapView, RobotCard, DetectionTable, etc.)
+│   │   ├── components/       # UI primitives & common components (MapView, RobotCard, LiveDetectionFeed, DetectionTable, etc.)
 │   │   ├── context/          # AuthContext, MissionContext, SettingsContext, ThemeContext
-│   │   ├── hooks/            # Custom React hooks (useSystemHealth)
 │   │   ├── layouts/          # AppShell layout (Sidebar + Topbar)
 │   │   ├── pages/            # LoginPage, DashboardPage, RobotsPage, DetectionsPage, MissionsPage, ReportsPage, SettingsPage
 │   │   ├── services/api/     # Modular Fetch API clients
 │   │   └── App.jsx           # Router & provider tree
 │   └── package.json
 ├── backend/
-│   ├── alembic/versions/     # Database migrations (001, 002, 003)
+│   ├── alembic/versions/     # Database migrations (001, 002, 003, 004)
 │   ├── app/
 │   │   ├── api/v1/endpoints/ # FastAPI route handlers
 │   │   ├── core/             # Config & JWT/bcrypt security helpers
@@ -137,7 +137,7 @@ rescuehive/
 │   │   ├── models/           # SQLAlchemy models
 │   │   ├── schemas/          # Pydantic schemas
 │   │   └── services/         # Business logic services
-│   ├── tests/                # Pytest suite (44 tests)
+│   ├── tests/                # Pytest suite (46 tests)
 │   └── requirements.txt
 ├── ai/                       # Future computer vision module placeholders
 ├── simulator/                # External simulator integration boundary docs
@@ -150,6 +150,15 @@ rescuehive/
 ---
 
 ## 6. Running Locally
+
+### 1. Configure Environment Variables
+Copy the example environment templates before starting:
+```bash
+cp .env.example .env
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+```
+Update `JWT_SECRET` and `REMOTE_SIMULATOR_BASE_URL` (e.g., `http://<simulator-tailscale-ip>:8000`) in `.env` and `backend/.env` as needed.
 
 ### Option A: Docker Compose (DB + Backend + Adminer)
 ```bash
@@ -166,6 +175,7 @@ docker compose up -d db backend adminer
    .\venv\Scripts\Activate.ps1
    pip install -r requirements.txt
    alembic upgrade head
+   python -m app.db.seed
    uvicorn app.main:app --reload
    ```
 2. **Frontend:**
@@ -186,3 +196,18 @@ docker compose up -d db backend adminer
    ```powershell
    backend\venv\Scripts\python.exe -m pytest backend\tests -v
    ```
+
+---
+
+## 7. Remote Gazebo + ROS 2 + YOLO Integration & Limitations
+
+The backend connects to the remote simulation monitoring server (`REMOTE_SIMULATOR_BASE_URL` in `backend/.env`, e.g., `http://<simulator-tailscale-ip>:8000` over Tailscale) via `simulator_service.py`:
+- Polls `/status.json` (`state`, `people_detected`, `detections`, `frames_processed`, `robot: {x, y, yaw}`, `front_obstacle_m`, `updated`) and `/latest_detection.jpg`.
+- Validates payloads, stores robot pose/heading/obstacle readings in `robots` and `robot_pose_history`, and deduplicates `GAZEBO_YOLO` detections with preserved evidence frames in `uploads/sim_evidence/`.
+- Tracks connection health (`CONNECTED`, `STALE`, `RECONNECTING`, `OFFLINE`, `DISABLED`) with exponential backoff reconnection.
+
+### Current Limitations (From Remote Endpoints)
+- **Read-only monitoring bridge:** The remote endpoint serves `/status.json` and `/latest_detection.jpg` only (`HEAD` returns `501`, and no command/control endpoint exists), so browser `Pause`/`Resume`/`Return` or world reset controls cannot move the remote Gazebo rover.
+- **No SLAM occupancy grid or explored area (`m²`) in `/status.json`:** The Dashboard Map renders a reference metric grid, recorded movement trail, heading cone, and forward obstacle ray—not a full 2D occupancy map.
+- **Pre-rendered bounding boxes:** YOLO draws boxes onto `/latest_detection.jpg` directly; `/status.json` provides `class` and `confidence` without per-box pixel coordinates.
+- **Battery, signal, speed, and temperature:** Not reported by `/status.json` (`—` displayed rather than synthetic values).

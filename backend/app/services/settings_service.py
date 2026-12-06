@@ -10,6 +10,7 @@ from app.schemas.settings import SystemSettingsUpdate, SystemHealthResponse
 
 
 COMMANDER_OR_ADMIN_FIELDS = {
+    "simulator_sync_enabled",
     "telemetry_ingest_enabled",
     "sync_mission_coverage",
     "robot_heartbeat_timeout_sec",
@@ -21,6 +22,8 @@ COMMANDER_OR_ADMIN_FIELDS = {
 ADMIN_ONLY_FIELDS = {
     "simulator_adapter",
     "simulator_bridge_url",
+    "simulator_poll_interval_sec",
+    "simulator_stale_timeout_sec",
     "ollama_base_url",
     "ollama_vision_model",
     "ai_analysis_timeout_sec",
@@ -35,7 +38,10 @@ def get_or_create_settings(db: Session) -> SystemSettings:
         row = SystemSettings(
             id=1,
             simulator_adapter="REST_BRIDGE",
-            simulator_bridge_url="http://localhost:8000/api/v1",
+            simulator_bridge_url=app_config.REMOTE_SIMULATOR_BASE_URL,
+            simulator_poll_interval_sec=app_config.REMOTE_SIMULATOR_POLL_INTERVAL_SECONDS,
+            simulator_stale_timeout_sec=app_config.REMOTE_SIMULATOR_STALE_SECONDS,
+            simulator_sync_enabled=True,
             telemetry_ingest_enabled=True,
             sync_mission_coverage=True,
             robot_heartbeat_timeout_sec=120,
@@ -99,6 +105,7 @@ def update_system_settings(
 async def get_system_health(db: Session) -> SystemHealthResponse:
     """Gather real database, filesystem, Ollama, and fleet diagnostics."""
     from app.services.vision_analysis_service import check_ollama_status
+    from app.services.simulator_service import runtime_state
 
     db_status = "healthy"
     db_latency_ms = 0.0
@@ -143,6 +150,9 @@ async def get_system_health(db: Session) -> SystemHealthResponse:
         ollama_base_url=ollama_info.base_url,
         ollama_installed_models=ollama_info.installed_models,
         simulator_adapter=sys_cfg.simulator_adapter,
+        simulator_status=runtime_state.status,
+        simulator_connected=runtime_state.connected,
+        simulator_bridge_url=sys_cfg.simulator_bridge_url,
         telemetry_ingest_enabled=sys_cfg.telemetry_ingest_enabled,
         robot_count=robot_count,
         online_robot_count=online_robot_count,
